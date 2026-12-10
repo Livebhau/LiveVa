@@ -89,7 +89,7 @@ public class CardVaGuiScreen extends Screen {
     };
 
     private static final String[] MAIN_CATEGORIES = {
-            "General", "Party & Text", "Dungeons", "Slayer & Brand", "Cosmetics", "Addons"
+            "General", "Party & Text", "Sounds", "Dungeons", "Slayer & Brand", "Cosmetics", "Addons"
     };
     private static final String[] HUB_CATEGORIES = {
             "GUI & Visual", "Switch GUI"
@@ -130,6 +130,18 @@ public class CardVaGuiScreen extends Screen {
     private boolean configDirty = false;
     private String nickTargetInput = "";
     private String nickAliasInput = "";
+
+    // Custom Sound Alerts UI state
+    private String soundTriggerInput = "";
+    private String soundPrefixInput = "";
+    private String soundSuffixInput = "";
+    private LiveModClient.SoundMatchMode soundModeInput = LiveModClient.SoundMatchMode.CONTAINS;
+    private String soundSelectedFile = "";
+    private float soundRuleVolumeInput = 1.0f;
+    private List<String> cachedSoundFiles = new ArrayList<>();
+    private int soundFilePage = 0;
+    private String soundStatusHint = "";
+    private long soundStatusUntilMs = 0L;
     private boolean cosmeticsDirty = false;
 
     // Items & Active Overlays
@@ -395,6 +407,22 @@ public class CardVaGuiScreen extends Screen {
                 "afk hu", 64, false,
                 () -> LiveModClient.afkTemplate, v -> { LiveModClient.afkTemplate = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.afkTemplate = "afk hu"; markConfigDirty(); }));
+
+        // ---------- SOUNDS ----------
+        cachedSoundFiles = LiveModClient.listAvailableSoundFiles();
+        if (soundSelectedFile.isEmpty() && !cachedSoundFiles.isEmpty()) {
+            soundSelectedFile = cachedSoundFiles.get(0);
+        }
+        mainItems.add(new SectionPill("Sounds", "CUSTOM SOUND ALERTS (NO COLOUR)"));
+        mainItems.add(new SliderCard("Sounds", "Master Sound Volume",
+                "Global volume multiplier for all custom sound alerts (0.00x - 1.50x)",
+                0.0f, 1.50f, 0.05f, "x",
+                () -> LiveModClient.customSoundMasterVolume,
+                v -> { LiveModClient.customSoundMasterVolume = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.customSoundMasterVolume = 1.0f; markConfigDirty(); }));
+        mainItems.add(new SoundBuilderCard("Sounds"));
+        mainItems.add(new SectionPill("Sounds", "ACTIVE SOUND ALERTS"));
+        mainItems.add(new SoundRulesListCard("Sounds"));
 
         // ---------- DUNGEONS ----------
         mainItems.add(new SectionPill("Dungeons", "DUNGEON UTILITIES"));
@@ -2471,6 +2499,502 @@ public class CardVaGuiScreen extends Screen {
         for (int cx = r; cx < w - r; cx += step) {
             int segW = Math.min(step, w - r - cx);
             ctx.fill(x + cx, y, x + cx + segW, y + h, lerpArgb(leftCol, rightCol, cx * invW));
+        }
+    }
+
+    private class SoundBuilderCard extends CardItem {
+        final TextBoxState triggerBox;
+        final TextBoxState prefixBox;
+        final TextBoxState suffixBox;
+        static final int FILES_PER_PAGE = 5;
+
+        SoundBuilderCard(String cat) {
+            super(cat, "Add Custom Sound Alert", "Match plain chat text (no colour codes) with .wav, .mp3, or .ogg from config/liveva_sounds");
+            this.triggerBox = new TextBoxState("Trigger text (no colour)", 80, true,
+                    () -> soundTriggerInput, v -> soundTriggerInput = v);
+            this.prefixBox = new TextBoxState("Prefix (before text)", 48, true,
+                    () -> soundPrefixInput, v -> soundPrefixInput = v);
+            this.suffixBox = new TextBoxState("Suffix (after text)", 48, true,
+                    () -> soundSuffixInput, v -> soundSuffixInput = v);
+        }
+
+        private boolean needsPrefix() {
+            return soundModeInput == LiveModClient.SoundMatchMode.PREFIX_TEXT
+                    || soundModeInput == LiveModClient.SoundMatchMode.PREFIX_TEXT_SUFFIX;
+        }
+
+        private boolean needsSuffix() {
+            return soundModeInput == LiveModClient.SoundMatchMode.TEXT_SUFFIX
+                    || soundModeInput == LiveModClient.SoundMatchMode.PREFIX_TEXT_SUFFIX;
+        }
+
+        @Override
+        int getHeight(int w) {
+            return (needsPrefix() || needsSuffix()) ? 196 : 162;
+        }
+
+        @Override
+        void render(GuiGraphicsExtractor ctx, int x, int y, int w, int mouseX, int mouseY, float alphaMul, long now, int depth) {
+            int h = getHeight(w);
+            boolean anyFocused = (focusedBox == triggerBox || focusedBox == prefixBox || focusedBox == suffixBox);
+            if (focusedBox != triggerBox) triggerBox.syncFromGetterIfIdle();
+            if (focusedBox != prefixBox) prefixBox.syncFromGetterIfIdle();
+            if (focusedBox != suffixBox) suffixBox.syncFromGetterIfIdle();
+
+            drawCardShell(ctx, x, y, w, h, alphaMul, anyFocused);
+
+            int pad = 12;
+            int gap = 10;
+            int innerW = w - pad * 2;
+            int leftW = Math.max(150, (int) (innerW * 0.58f));
+            int rightX = x + pad + leftW + gap;
+            int rightW = Math.max(100, innerW - leftW - gap);
+            int lx = x + pad;
+            int cy = y + 10;
+
+            // --- LEFT COLUMN: Trigger Text + Match Mode + Prefix/Suffix + Volume + Actions ---
+            drawUiText(ctx, "TRIGGER TEXT (NO COLOUR)", lx, cy, withAlpha(pMuted, (int) (235 * alphaMul)), true, false);
+            cy += 12;
+            drawRoundedRect(ctx, lx, cy, leftW, 22, withAlpha(pModalSurface, (int) (242 * alphaMul)), 6);
+            drawRoundedHollowRect(ctx, lx, cy, leftW, 22,
+                    withAlpha(focusedBox == triggerBox ? pAccentHot : pBorder, (int) ((focusedBox == triggerBox ? 240 : 165) * alphaMul)), 6);
+            triggerBox.renderTextOnly(ctx, lx + 8, cy + 6, leftW - 16, focusedBox == triggerBox, pText, pDisabled, pAccentHot, now);
+            cy += 28;
+
+            // Match Mode selector row
+            drawUiText(ctx, "CONDITION:", lx, cy + 6, withAlpha(pMuted, (int) (230 * alphaMul)), true, false);
+            int modeLblW = uiWidth("CONDITION:", true) + 8;
+            int modeBtnX = lx + modeLblW;
+            int modeBtnW = Math.max(80, leftW - modeLblW);
+            boolean hovMode = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, modeBtnX, cy, modeBtnW, 20);
+            int modeBg = hovMode ? lerpArgb(pBtnSurface, pAccent, 0.30f) : pBtnSurface;
+            drawRoundedRect(ctx, modeBtnX, cy, modeBtnW, 20, withAlpha(modeBg, (int) (235 * alphaMul)), 5);
+            drawRoundedHollowRect(ctx, modeBtnX, cy, modeBtnW, 20,
+                    withAlpha(hovMode ? pAccentHot : pAccent, (int) (210 * alphaMul)), 5);
+            String modeTxt = ellipsize(soundModeInput.label.toUpperCase(Locale.ROOT) + "  \u25BE", modeBtnW - 14, true);
+            drawUiText(ctx, modeTxt, modeBtnX + 7, cy + 6, withAlpha(contrastInk(modeBg), (int) (255 * alphaMul)), true, isLightColor(contrastInk(modeBg)));
+            cy += 26;
+
+            // Conditional Prefix / Suffix boxes
+            if (needsPrefix() || needsSuffix()) {
+                if (needsPrefix() && needsSuffix()) {
+                    int halfW = (leftW - 6) / 2;
+                    drawUiText(ctx, "PREFIX", lx, cy, withAlpha(pMuted, (int) (225 * alphaMul)), true, false);
+                    drawUiText(ctx, "SUFFIX", lx + halfW + 6, cy, withAlpha(pMuted, (int) (225 * alphaMul)), true, false);
+                    cy += 11;
+                    drawRoundedRect(ctx, lx, cy, halfW, 20, withAlpha(pModalSurface, (int) (242 * alphaMul)), 5);
+                    drawRoundedHollowRect(ctx, lx, cy, halfW, 20,
+                            withAlpha(focusedBox == prefixBox ? pAccentHot : pBorder, (int) ((focusedBox == prefixBox ? 240 : 165) * alphaMul)), 5);
+                    prefixBox.renderTextOnly(ctx, lx + 6, cy + 5, halfW - 12, focusedBox == prefixBox, pText, pDisabled, pAccentHot, now);
+
+                    drawRoundedRect(ctx, lx + halfW + 6, cy, halfW, 20, withAlpha(pModalSurface, (int) (242 * alphaMul)), 5);
+                    drawRoundedHollowRect(ctx, lx + halfW + 6, cy, halfW, 20,
+                            withAlpha(focusedBox == suffixBox ? pAccentHot : pBorder, (int) ((focusedBox == suffixBox ? 240 : 165) * alphaMul)), 5);
+                    suffixBox.renderTextOnly(ctx, lx + halfW + 12, cy + 5, halfW - 12, focusedBox == suffixBox, pText, pDisabled, pAccentHot, now);
+                } else if (needsPrefix()) {
+                    drawUiText(ctx, "PREFIX (MUST APPEAR BEFORE TEXT)", lx, cy, withAlpha(pMuted, (int) (225 * alphaMul)), true, false);
+                    cy += 11;
+                    drawRoundedRect(ctx, lx, cy, leftW, 20, withAlpha(pModalSurface, (int) (242 * alphaMul)), 5);
+                    drawRoundedHollowRect(ctx, lx, cy, leftW, 20,
+                            withAlpha(focusedBox == prefixBox ? pAccentHot : pBorder, (int) ((focusedBox == prefixBox ? 240 : 165) * alphaMul)), 5);
+                    prefixBox.renderTextOnly(ctx, lx + 7, cy + 5, leftW - 14, focusedBox == prefixBox, pText, pDisabled, pAccentHot, now);
+                } else {
+                    drawUiText(ctx, "SUFFIX (MUST APPEAR AFTER TEXT)", lx, cy, withAlpha(pMuted, (int) (225 * alphaMul)), true, false);
+                    cy += 11;
+                    drawRoundedRect(ctx, lx, cy, leftW, 20, withAlpha(pModalSurface, (int) (242 * alphaMul)), 5);
+                    drawRoundedHollowRect(ctx, lx, cy, leftW, 20,
+                            withAlpha(focusedBox == suffixBox ? pAccentHot : pBorder, (int) ((focusedBox == suffixBox ? 240 : 165) * alphaMul)), 5);
+                    suffixBox.renderTextOnly(ctx, lx + 7, cy + 5, leftW - 14, focusedBox == suffixBox, pText, pDisabled, pAccentHot, now);
+                }
+                cy += 25;
+            }
+
+            // Rule Volume Row
+            int volPct = Math.round(soundRuleVolumeInput * 100f);
+            String volLbl = "VOLUME: " + volPct + "%";
+            drawUiText(ctx, volLbl, lx, cy + 5, withAlpha(pText, (int) (240 * alphaMul)), true, true);
+            int plusX = lx + leftW - 22;
+            int minusX = plusX - 26;
+            boolean hovMinus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, minusX, cy, 22, 18);
+            boolean hovPlus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, plusX, cy, 22, 18);
+            drawRoundedRect(ctx, minusX, cy, 22, 18, withAlpha(hovMinus ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
+            drawRoundedHollowRect(ctx, minusX, cy, 22, 18, withAlpha(pBorder, (int) (195 * alphaMul)), 4);
+            drawUiText(ctx, "-", minusX + 8, cy + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+
+            drawRoundedRect(ctx, plusX, cy, 22, 18, withAlpha(hovPlus ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
+            drawRoundedHollowRect(ctx, plusX, cy, 22, 18, withAlpha(pBorder, (int) (195 * alphaMul)), 4);
+            drawUiText(ctx, "+", plusX + 7, cy + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+            cy += 24;
+
+            // Bottom buttons: TEST + ADD SOUND
+            int testW = 58;
+            int addX = lx + testW + 8;
+            int addW = Math.max(80, leftW - testW - 8);
+            boolean hovTest = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, lx, cy, testW, 22);
+            boolean hovAdd = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, addX, cy, addW, 22);
+
+            int testBg = hovTest ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface;
+            drawRoundedRect(ctx, lx, cy, testW, 22, withAlpha(testBg, (int) (235 * alphaMul)), 6);
+            drawRoundedHollowRect(ctx, lx, cy, testW, 22, withAlpha(hovTest ? pAccentHot : pBorder, (int) (205 * alphaMul)), 6);
+            String testTxt = "\u25B6 TEST";
+            drawUiText(ctx, testTxt, lx + (testW - uiWidth(testTxt, true)) / 2, cy + 7,
+                    withAlpha(contrastInk(testBg), (int) (255 * alphaMul)), true, isLightColor(contrastInk(testBg)));
+
+            int addBg = hovAdd ? pAccentHot : pAccent;
+            drawRoundedRect(ctx, addX, cy, addW, 22, withAlpha(addBg, (int) (245 * alphaMul)), 6);
+            int addInk = contrastInk(addBg);
+            String addTxt = "+ ADD SOUND ALERT";
+            drawUiText(ctx, addTxt, addX + (addW - uiWidth(addTxt, true)) / 2, cy + 7,
+                    withAlpha(addInk, (int) (255 * alphaMul)), true, isLightColor(addInk));
+
+            if (now < soundStatusUntilMs && !soundStatusHint.isEmpty()) {
+                drawUiText(ctx, ellipsize(soundStatusHint, leftW, false), lx, cy + 25,
+                        withAlpha(pAccentHot, (int) (255 * alphaMul)), false, true);
+            }
+
+            // --- RIGHT COLUMN: Clickable Folder Sounds List ---
+            int rTop = y + 10;
+            int rH = h - 20;
+            drawRoundedRect(ctx, rightX, rTop, rightW, rH, withAlpha(pModalSurface, (int) (225 * alphaMul)), 7);
+            drawRoundedHollowRect(ctx, rightX, rTop, rightW, rH, withAlpha(pBorder, (int) (175 * alphaMul)), 7);
+
+            String hdr = "SOUNDS (" + cachedSoundFiles.size() + ")";
+            drawUiText(ctx, hdr, rightX + 8, rTop + 7, withAlpha(pAccentHot, (int) (245 * alphaMul)), true, true);
+
+            // Open Folder + Refresh buttons
+            int refX = rightX + rightW - 22;
+            int openBtnW = 36;
+            int openBtnX = refX - openBtnW - 4;
+            boolean hovOpen = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, openBtnX, rTop + 4, openBtnW, 16);
+            boolean hovRef = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, refX, rTop + 4, 18, 16);
+
+            int openBg = hovOpen ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface;
+            drawRoundedRect(ctx, openBtnX, rTop + 4, openBtnW, 16, withAlpha(openBg, (int) (230 * alphaMul)), 4);
+            drawRoundedHollowRect(ctx, openBtnX, rTop + 4, openBtnW, 16, withAlpha(hovOpen ? pAccentHot : pBorder, (int) (185 * alphaMul)), 4);
+            String openLbl = "OPEN";
+            drawUiText(ctx, openLbl, openBtnX + (openBtnW - uiWidth(openLbl, true)) / 2, rTop + 8,
+                    withAlpha(contrastInk(openBg), (int) (255 * alphaMul)), true, isLightColor(contrastInk(openBg)));
+
+            drawRoundedRect(ctx, refX, rTop + 4, 18, 16, withAlpha(hovRef ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (225 * alphaMul)), 4);
+            drawUiText(ctx, "\u21BB", refX + 5, rTop + 8, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+
+            int listTop = rTop + 24;
+            int totalFiles = cachedSoundFiles.size();
+            int totalPages = Math.max(1, (totalFiles + FILES_PER_PAGE - 1) / FILES_PER_PAGE);
+            soundFilePage = Math.max(0, Math.min(totalPages - 1, soundFilePage));
+
+            if (totalFiles == 0) {
+                drawUiText(ctx, "No .wav/.mp3/.ogg", rightX + 8, listTop + 14, withAlpha(pMuted, (int) (220 * alphaMul)), false, false);
+                drawUiText(ctx, "config/liveva_sounds", rightX + 8, listTop + 28, withAlpha(pDisabled, (int) (210 * alphaMul)), false, false);
+            } else {
+                int startIdx = soundFilePage * FILES_PER_PAGE;
+                int rowH = 20;
+                for (int i = 0; i < FILES_PER_PAGE && (startIdx + i) < totalFiles; i++) {
+                    String fName = cachedSoundFiles.get(startIdx + i);
+                    int ry = listTop + i * (rowH + 2);
+                    boolean sel = fName.equalsIgnoreCase(soundSelectedFile);
+                    boolean hov = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, rightX + 5, ry, rightW - 10, rowH);
+                    int rBg = sel ? lerpArgb(pSurface, pAccent, 0.42f) : (hov ? lerpArgb(pSurface, pAccent, 0.18f) : pSurface);
+                    drawRoundedRect(ctx, rightX + 5, ry, rightW - 10, rowH, withAlpha(rBg, (int) (235 * alphaMul)), 5);
+                    if (sel) {
+                        drawRoundedHollowRect(ctx, rightX + 5, ry, rightW - 10, rowH, withAlpha(pAccentHot, (int) (230 * alphaMul)), 5);
+                    }
+                    int ink = sel ? contrastInk(rBg) : (hov ? pText : pMuted);
+                    String disp = ellipsize((sel ? "\u2713 " : "\u266A ") + fName, rightW - 20, sel);
+                    drawUiText(ctx, disp, rightX + 10, ry + 6, withAlpha(ink, (int) (255 * alphaMul)), sel, !sel || isLightColor(ink));
+                }
+
+                if (totalPages > 1) {
+                    int navY = rTop + rH - 18;
+                    String pgLbl = (soundFilePage + 1) + "/" + totalPages;
+                    drawUiText(ctx, pgLbl, rightX + (rightW - uiWidth(pgLbl, false)) / 2, navY + 3, withAlpha(pMuted, (int) (225 * alphaMul)), false, false);
+                    drawRoundedRect(ctx, rightX + 6, navY, 20, 14, withAlpha(pBtnSurface, (int) (220 * alphaMul)), 4);
+                    drawUiText(ctx, "<", rightX + 13, navY + 3, withAlpha(pText, (int) (245 * alphaMul)), true, false);
+                    drawRoundedRect(ctx, rightX + rightW - 26, navY, 20, 14, withAlpha(pBtnSurface, (int) (220 * alphaMul)), 4);
+                    drawUiText(ctx, ">", rightX + rightW - 19, navY + 3, withAlpha(pText, (int) (245 * alphaMul)), true, false);
+                }
+            }
+        }
+
+        @Override
+        boolean mouseClicked(int x, int y, int w, int mx, int my, int button, int depth) {
+            if (button != 0) return false;
+            int h = getHeight(w);
+            int pad = 12;
+            int gap = 10;
+            int innerW = w - pad * 2;
+            int leftW = Math.max(150, (int) (innerW * 0.58f));
+            int rightX = x + pad + leftW + gap;
+            int rightW = Math.max(100, innerW - leftW - gap);
+            int lx = x + pad;
+            int cy = y + 10 + 12;
+
+            // Trigger box
+            if (isIn(mx, my, lx, cy, leftW, 22)) {
+                setFocusedBox(triggerBox);
+                triggerBox.cursorToEnd();
+                return true;
+            }
+            cy += 28;
+
+            // Match Mode cycle button
+            int modeLblW = uiWidth("CONDITION:", true) + 8;
+            int modeBtnX = lx + modeLblW;
+            int modeBtnW = Math.max(80, leftW - modeLblW);
+            if (isIn(mx, my, modeBtnX, cy, modeBtnW, 20)) {
+                LiveModClient.SoundMatchMode[] vals = LiveModClient.SoundMatchMode.values();
+                soundModeInput = vals[(soundModeInput.ordinal() + 1) % vals.length];
+                return true;
+            }
+            cy += 26;
+
+            // Prefix / Suffix boxes
+            if (needsPrefix() || needsSuffix()) {
+                cy += 11;
+                if (needsPrefix() && needsSuffix()) {
+                    int halfW = (leftW - 6) / 2;
+                    if (isIn(mx, my, lx, cy, halfW, 20)) {
+                        setFocusedBox(prefixBox);
+                        prefixBox.cursorToEnd();
+                        return true;
+                    }
+                    if (isIn(mx, my, lx + halfW + 6, cy, halfW, 20)) {
+                        setFocusedBox(suffixBox);
+                        suffixBox.cursorToEnd();
+                        return true;
+                    }
+                } else if (needsPrefix()) {
+                    if (isIn(mx, my, lx, cy, leftW, 20)) {
+                        setFocusedBox(prefixBox);
+                        prefixBox.cursorToEnd();
+                        return true;
+                    }
+                } else {
+                    if (isIn(mx, my, lx, cy, leftW, 20)) {
+                        setFocusedBox(suffixBox);
+                        suffixBox.cursorToEnd();
+                        return true;
+                    }
+                }
+                cy += 25;
+            }
+
+            // Volume - / +
+            int plusX = lx + leftW - 22;
+            int minusX = plusX - 26;
+            if (isIn(mx, my, minusX, cy, 22, 18)) {
+                soundRuleVolumeInput = Math.max(0.05f, Math.round((soundRuleVolumeInput - 0.05f) * 20f) / 20f);
+                return true;
+            }
+            if (isIn(mx, my, plusX, cy, 22, 18)) {
+                soundRuleVolumeInput = Math.min(1.50f, Math.round((soundRuleVolumeInput + 0.05f) * 20f) / 20f);
+                return true;
+            }
+            cy += 24;
+
+            // TEST & ADD buttons
+            int testW = 58;
+            int addX = lx + testW + 8;
+            int addW = Math.max(80, leftW - testW - 8);
+            if (isIn(mx, my, lx, cy, testW, 22)) {
+                if (!soundSelectedFile.isEmpty()) {
+                    LiveModClient.playSound(soundSelectedFile, soundRuleVolumeInput);
+                    soundStatusHint = "Playing " + soundSelectedFile + " (" + Math.round(soundRuleVolumeInput * 100) + "%)";
+                } else {
+                    soundStatusHint = "Select a sound file on the right first!";
+                }
+                soundStatusUntilMs = System.currentTimeMillis() + 2600L;
+                return true;
+            }
+            if (isIn(mx, my, addX, cy, addW, 22)) {
+                commitFocusedBox();
+                String trig = LiveModClient.SoundRule.stripColorCodes(soundTriggerInput).trim();
+                if (trig.isEmpty()) {
+                    soundStatusHint = "Enter Trigger Text first!";
+                } else if (soundSelectedFile.isEmpty()) {
+                    soundStatusHint = "Click a sound file on the right first!";
+                } else {
+                    LiveModClient.addCustomSoundRule(trig, soundPrefixInput, soundSuffixInput,
+                            soundModeInput, soundSelectedFile, soundRuleVolumeInput);
+                    soundTriggerInput = "";
+                    soundPrefixInput = "";
+                    soundSuffixInput = "";
+                    triggerBox.syncFromGetterIfIdle();
+                    prefixBox.syncFromGetterIfIdle();
+                    suffixBox.syncFromGetterIfIdle();
+                    soundStatusHint = "Added alert for \"" + trig + "\"!";
+                }
+                soundStatusUntilMs = System.currentTimeMillis() + 3000L;
+                return true;
+            }
+
+            // Right column: open folder, refresh, file selection, pagination
+            int rTop = y + 10;
+            int rH = h - 20;
+            int refX = rightX + rightW - 22;
+            int openBtnW = 36;
+            int openBtnX = refX - openBtnW - 4;
+            if (isIn(mx, my, openBtnX, rTop + 4, openBtnW, 16)) {
+                LiveModClient.openSoundsFolder();
+                soundStatusHint = "Opened config/liveva_sounds folder!";
+                soundStatusUntilMs = System.currentTimeMillis() + 2500L;
+                return true;
+            }
+            if (isIn(mx, my, refX, rTop + 4, 18, 16)) {
+                cachedSoundFiles = LiveModClient.listAvailableSoundFiles();
+                if (!cachedSoundFiles.contains(soundSelectedFile)) {
+                    soundSelectedFile = cachedSoundFiles.isEmpty() ? "" : cachedSoundFiles.get(0);
+                }
+                soundStatusHint = "Found " + cachedSoundFiles.size() + " audio file(s)";
+                soundStatusUntilMs = System.currentTimeMillis() + 2200L;
+                return true;
+            }
+
+            int listTop = rTop + 24;
+            int totalFiles = cachedSoundFiles.size();
+            int totalPages = Math.max(1, (totalFiles + FILES_PER_PAGE - 1) / FILES_PER_PAGE);
+            int startIdx = soundFilePage * FILES_PER_PAGE;
+            int rowH = 20;
+            for (int i = 0; i < FILES_PER_PAGE && (startIdx + i) < totalFiles; i++) {
+                int ry = listTop + i * (rowH + 2);
+                if (isIn(mx, my, rightX + 5, ry, rightW - 10, rowH)) {
+                    soundSelectedFile = cachedSoundFiles.get(startIdx + i);
+                    LiveModClient.playSound(soundSelectedFile, soundRuleVolumeInput);
+                    return true;
+                }
+            }
+
+            if (totalPages > 1) {
+                int navY = rTop + rH - 18;
+                if (isIn(mx, my, rightX + 6, navY, 20, 14)) {
+                    soundFilePage = Math.max(0, soundFilePage - 1);
+                    return true;
+                }
+                if (isIn(mx, my, rightX + rightW - 26, navY, 20, 14)) {
+                    soundFilePage = Math.min(totalPages - 1, soundFilePage + 1);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private class SoundRulesListCard extends CardItem {
+        static final int ROW_H = 38;
+
+        SoundRulesListCard(String cat) {
+            super(cat, "Active Sound Alerts", "Click play to test, +/- to adjust volume, or X to remove");
+        }
+
+        @Override
+        int getHeight(int w) {
+            int count = LiveModClient.customSoundRules.size();
+            if (count == 0) return 44;
+            return 16 + count * (ROW_H + 5);
+        }
+
+        @Override
+        void render(GuiGraphicsExtractor ctx, int x, int y, int w, int mouseX, int mouseY, float alphaMul, long now, int depth) {
+            int h = getHeight(w);
+            drawCardShell(ctx, x, y, w, h, alphaMul, false);
+            List<LiveModClient.SoundRule> rules = LiveModClient.customSoundRules;
+            if (rules.isEmpty()) {
+                drawUiText(ctx, "No custom sound alerts added yet. Add one above!",
+                        x + 14, y + 17, withAlpha(pMuted, (int) (220 * alphaMul)), false, false);
+                return;
+            }
+
+            int pad = 10;
+            int rx = x + pad;
+            int rw = w - pad * 2;
+            int ry = y + 8;
+
+            for (int i = 0; i < rules.size(); i++) {
+                LiveModClient.SoundRule rule = rules.get(i);
+                if (rule == null) continue;
+                drawRoundedRect(ctx, rx, ry, rw, ROW_H, withAlpha(pModalSurface, (int) (230 * alphaMul)), 6);
+                drawRoundedHollowRect(ctx, rx, ry, rw, ROW_H, withAlpha(pBorder, (int) (165 * alphaMul)), 6);
+
+                // Action buttons on right: [Play] [-] [+] [X]
+                int delX = rx + rw - 24;
+                int plusX = delX - 22;
+                int minusX = plusX - 22;
+                int playX = minusX - 24;
+                int btnY = ry + (ROW_H - 18) / 2;
+
+                boolean hovPlay = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, playX, btnY, 20, 18);
+                boolean hovMinus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, minusX, btnY, 18, 18);
+                boolean hovPlus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, plusX, btnY, 18, 18);
+                boolean hovDel = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, delX, btnY, 20, 18);
+
+                drawRoundedRect(ctx, playX, btnY, 20, 18, withAlpha(hovPlay ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
+                drawUiText(ctx, "\u25B6", playX + 7, btnY + 5, withAlpha(pAccentHot, (int) (255 * alphaMul)), true, false);
+
+                drawRoundedRect(ctx, minusX, btnY, 18, 18, withAlpha(hovMinus ? lerpArgb(pBtnSurface, pAccent, 0.30f) : pBtnSurface, (int) (235 * alphaMul)), 4);
+                drawUiText(ctx, "-", minusX + 6, btnY + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+
+                drawRoundedRect(ctx, plusX, btnY, 18, 18, withAlpha(hovPlus ? lerpArgb(pBtnSurface, pAccent, 0.30f) : pBtnSurface, (int) (235 * alphaMul)), 4);
+                drawUiText(ctx, "+", plusX + 5, btnY + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+
+                drawRoundedRect(ctx, delX, btnY, 20, 18, withAlpha(hovDel ? 0xFFDC2626 : 0xFF7F1D1D, (int) (235 * alphaMul)), 4);
+                drawUiText(ctx, "\u2716", delX + 6, btnY + 5, withAlpha(0xFFFFFFFF, (int) (255 * alphaMul)), true, false);
+
+                // Left content: Mode pill + pattern on line 1; file + volume on line 2
+                int availW = Math.max(60, playX - rx - 14);
+                String tag = (rule.mode != null ? rule.mode.shortTag : "ANY");
+                int tagW = uiWidth(tag, true) + 10;
+                drawRoundedRect(ctx, rx + 8, ry + 6, tagW, 13, withAlpha(pAccent, (int) (215 * alphaMul)), 4);
+                int tagInk = contrastInk(pAccent);
+                drawUiText(ctx, tag, rx + 13, ry + 9, withAlpha(tagInk, (int) (255 * alphaMul)), true, isLightColor(tagInk));
+
+                String pat = ellipsize(rule.describePattern(), Math.max(40, availW - tagW - 8), true);
+                drawUiText(ctx, pat, rx + 8 + tagW + 6, ry + 8, withAlpha(pText, (int) (255 * alphaMul)), true, true);
+
+                String sub = ellipsize("\u266A " + rule.fileName + "  \u2022  Vol " + Math.round(rule.volume * 100) + "%", availW, false);
+                drawUiText(ctx, sub, rx + 8, ry + 23, withAlpha(pMuted, (int) (230 * alphaMul)), false, false);
+
+                ry += ROW_H + 5;
+            }
+        }
+
+        @Override
+        boolean mouseClicked(int x, int y, int w, int mx, int my, int button, int depth) {
+            if (button != 0) return false;
+            List<LiveModClient.SoundRule> rules = LiveModClient.customSoundRules;
+            if (rules.isEmpty()) return false;
+
+            int pad = 10;
+            int rx = x + pad;
+            int rw = w - pad * 2;
+            int ry = y + 8;
+
+            for (int i = 0; i < rules.size(); i++) {
+                LiveModClient.SoundRule rule = rules.get(i);
+                int delX = rx + rw - 24;
+                int plusX = delX - 22;
+                int minusX = plusX - 22;
+                int playX = minusX - 24;
+                int btnY = ry + (ROW_H - 18) / 2;
+
+                if (isIn(mx, my, playX, btnY, 20, 18)) {
+                    LiveModClient.playSound(rule.fileName, rule.volume);
+                    return true;
+                }
+                if (isIn(mx, my, minusX, btnY, 18, 18)) {
+                    LiveModClient.updateCustomSoundRuleVolume(i, rule.volume - 0.05f);
+                    return true;
+                }
+                if (isIn(mx, my, plusX, btnY, 18, 18)) {
+                    LiveModClient.updateCustomSoundRuleVolume(i, rule.volume + 0.05f);
+                    return true;
+                }
+                if (isIn(mx, my, delX, btnY, 20, 18)) {
+                    LiveModClient.removeCustomSoundRule(i);
+                    return true;
+                }
+                ry += ROW_H + 5;
+            }
+            return false;
         }
     }
 

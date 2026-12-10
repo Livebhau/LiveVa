@@ -295,6 +295,104 @@ public class LiveModClient implements ClientModInitializer {
 
     public static final Set<String> whitelist = new HashSet<>();
     public static final Map<String, String> customSounds = new HashMap<>();
+    public static final List<SoundRule> customSoundRules = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static float customSoundMasterVolume = 1.0f;
+
+    public enum SoundMatchMode {
+        CONTAINS("Contains (Any)", "ANY"),
+        EXACT("Exact Match", "EXACT"),
+        PREFIX_TEXT("Prefix + Text", "PRE+TXT"),
+        TEXT_SUFFIX("Text + Suffix", "TXT+SUF"),
+        PREFIX_TEXT_SUFFIX("Prefix + Text + Suffix", "PRE+TXT+SUF");
+
+        public final String label;
+        public final String shortTag;
+
+        SoundMatchMode(String label, String shortTag) {
+            this.label = label;
+            this.shortTag = shortTag;
+        }
+
+        public static SoundMatchMode fromString(String raw) {
+            if (raw == null) return CONTAINS;
+            for (SoundMatchMode m : values()) {
+                if (m.name().equalsIgnoreCase(raw.trim())) return m;
+            }
+            return CONTAINS;
+        }
+    }
+
+    public static class SoundRule {
+        public String trigger = "";
+        public String prefix = "";
+        public String suffix = "";
+        public SoundMatchMode mode = SoundMatchMode.CONTAINS;
+        public String fileName = "";
+        public float volume = 1.0f;
+
+        public SoundRule() {}
+
+        public SoundRule(String trigger, String prefix, String suffix, SoundMatchMode mode, String fileName, float volume) {
+            this.trigger = stripColorCodes(trigger).trim();
+            this.prefix = stripColorCodes(prefix).trim();
+            this.suffix = stripColorCodes(suffix).trim();
+            this.mode = mode != null ? mode : SoundMatchMode.CONTAINS;
+            this.fileName = fileName != null ? fileName.trim() : "";
+            this.volume = Math.max(0.05f, Math.min(1.50f, volume));
+        }
+
+        public static String stripColorCodes(String raw) {
+            if (raw == null) return "";
+            return raw.replaceAll("[§&][0-9a-fA-Fk-oK-OrR]", "");
+        }
+
+        public boolean matches(String cleanChatLine) {
+            if (cleanChatLine == null || trigger == null || trigger.isEmpty() || fileName == null || fileName.isEmpty()) {
+                return false;
+            }
+            String msg = stripColorCodes(cleanChatLine).trim().toLowerCase(Locale.ROOT);
+            String trig = trigger.toLowerCase(Locale.ROOT);
+            String pre = prefix != null ? prefix.toLowerCase(Locale.ROOT).trim() : "";
+            String suf = suffix != null ? suffix.toLowerCase(Locale.ROOT).trim() : "";
+
+            return switch (mode != null ? mode : SoundMatchMode.CONTAINS) {
+                case EXACT -> msg.equals(trig);
+                case CONTAINS -> msg.contains(trig);
+                case PREFIX_TEXT -> {
+                    int idx = msg.indexOf(trig);
+                    if (idx < 0) yield false;
+                    if (pre.isEmpty()) yield msg.endsWith(trig);
+                    yield msg.substring(0, idx).contains(pre);
+                }
+                case TEXT_SUFFIX -> {
+                    int idx = msg.indexOf(trig);
+                    if (idx < 0) yield false;
+                    if (suf.isEmpty()) yield msg.startsWith(trig);
+                    yield msg.substring(idx + trig.length()).contains(suf);
+                }
+                case PREFIX_TEXT_SUFFIX -> {
+                    int idx = msg.indexOf(trig);
+                    if (idx < 0) yield false;
+                    boolean preOk = pre.isEmpty() || msg.substring(0, idx).contains(pre);
+                    boolean sufOk = suf.isEmpty() || msg.substring(idx + trig.length()).contains(suf);
+                    yield preOk && sufOk;
+                }
+            };
+        }
+
+        public String describePattern() {
+            SoundMatchMode m = mode != null ? mode : SoundMatchMode.CONTAINS;
+            StringBuilder sb = new StringBuilder();
+            if ((m == SoundMatchMode.PREFIX_TEXT || m == SoundMatchMode.PREFIX_TEXT_SUFFIX) && prefix != null && !prefix.isEmpty()) {
+                sb.append("[").append(prefix).append("] + ");
+            }
+            sb.append("\"").append(trigger).append("\"");
+            if ((m == SoundMatchMode.TEXT_SUFFIX || m == SoundMatchMode.PREFIX_TEXT_SUFFIX) && suffix != null && !suffix.isEmpty()) {
+                sb.append(" + [").append(suffix).append("]");
+            }
+            return sb.toString();
+        }
+    }
 
     // --- Ignored Rare Drops ---
     public static final Set<String> ignoredRareDrops = new LinkedHashSet<>();
@@ -305,6 +403,7 @@ public class LiveModClient implements ClientModInitializer {
             .resolve("liveva_whitelist.txt");
     private static final Path CONFIG_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_config.txt");
     private static final Path SOUNDS_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_sounds.txt");
+    private static final Path SOUNDS_RULES_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_sounds_rules.json");
     private static final Path PRICES_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_prices.txt");
     private static final Path IGNORED_DROPS_FILE = FabricLoader.getInstance().getConfigDir()
             .resolve("liveva_ignored_drops.txt");
@@ -369,7 +468,7 @@ public class LiveModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         LOGGER.info("=======================================");
-        LOGGER.info("LIVE BHAI KA PREMIUM MOD READY HAI! (1.21.1)");
+        LOGGER.info("LIVE BHAI KA PREMIUM MOD READY HAI!");
         LOGGER.info("=======================================");
 
         try (java.io.InputStream stream = LiveModClient.class.getResourceAsStream("/skyblock_items.txt")) {
@@ -1095,7 +1194,7 @@ public class LiveModClient implements ClientModInitializer {
                                     client.player.sendSystemMessage(Component.literal("§b§lLiveVA Commands:\n" +
                                             "§e/va add <player> §7- Add to whitelist\n" +
                                             "§e/va list §7- View whitelist\n" +
-                                            "§e/va addsound \"<text>\" <file.wav> §7- Bind sound\n" +
+                                            "§e/va addsound \"<text>\" <file.wav|mp3|ogg> §7- Bind sound\n" +
                                             "§e/va listsounds §7- View active sounds\n" +
                                             "§e/va setwelcome <msg> §7- Set welcome msg\n" +
                                             "§e/va setboom <msg> §7- Set boom msg\n" +
@@ -1225,8 +1324,7 @@ public class LiveModClient implements ClientModInitializer {
                                                 String trigger = StringArgumentType.getString(context, "trigger")
                                                         .toLowerCase();
                                                 String file = StringArgumentType.getString(context, "file");
-                                                customSounds.put(trigger, file);
-                                                saveCustomSounds();
+                                                addCustomSoundRule(trigger, "", "", SoundMatchMode.CONTAINS, file, 1.0f);
                                                 Minecraft.getInstance().player
                                                         .sendSystemMessage(
                                                                 Component.literal("§a[LiveVA] Bound sound §e" + file
@@ -1238,6 +1336,7 @@ public class LiveModClient implements ClientModInitializer {
                                     .executes(context -> {
                                         String trigger = StringArgumentType.getString(context, "trigger").toLowerCase();
                                         customSounds.remove(trigger);
+                                        customSoundRules.removeIf(r -> r.trigger != null && r.trigger.equalsIgnoreCase(trigger));
                                         saveCustomSounds();
                                         Minecraft.getInstance().player.sendSystemMessage(Component
                                                 .literal("§c[LiveVA] Removed sound trigger: §f\"" + trigger + "\""));
@@ -1246,16 +1345,16 @@ public class LiveModClient implements ClientModInitializer {
                     .then(ClientCommands.literal("listsounds")
                             .executes(context -> {
                                 Minecraft client = Minecraft.getInstance();
-                                if (customSounds.isEmpty()) {
+                                if (customSoundRules.isEmpty()) {
                                     client.player
                                             .sendSystemMessage(Component.literal("§c[LiveVA] No custom sounds bound!"));
                                 } else {
                                     client.player.sendSystemMessage(Component.literal("§b§lCustom Sound Triggers:"));
-                                    for (Map.Entry<String, String> entry : customSounds.entrySet()) {
-                                        String triggerText = entry.getKey();
+                                    for (SoundRule rule : customSoundRules) {
+                                        String triggerText = rule.trigger;
                                         MutableComponent chatEntry = Component
-                                                .literal("§7- \"§e" + triggerText + "§7\" -> §a" + entry.getValue()
-                                                        + " ")
+                                                .literal("§7- §b[" + rule.mode.shortTag + "] §e" + rule.describePattern()
+                                                        + " §7-> §a" + rule.fileName + " §8(" + Math.round(rule.volume * 100) + "%) ")
                                                 .append(Component.literal("§c[✖]").withStyle(style -> style
                                                         .withClickEvent(new ClickEvent.RunCommand(
                                                                 "/va removesound " + triggerText))
@@ -1453,9 +1552,9 @@ public class LiveModClient implements ClientModInitializer {
                     lowerTextForSound.contains("liveva commands:");
 
             if (!isModSystemMsg) {
-                for (Map.Entry<String, String> entry : customSounds.entrySet()) {
-                    if (lowerTextForSound.contains(entry.getKey())) {
-                        playSound(entry.getValue());
+                for (SoundRule rule : customSoundRules) {
+                    if (rule != null && rule.matches(text)) {
+                        playSound(rule.fileName, rule.volume);
                     }
                 }
             }
@@ -3029,52 +3128,152 @@ public class LiveModClient implements ClientModInitializer {
         client.player.sendSystemMessage(finalMessage);
     }
 
-    private static void playSound(String fileName) {
-        SCHEDULER.execute(() -> {
-            try {
-                File soundFile = new File(SOUND_FOLDER, fileName);
-                if (soundFile.exists()) {
-                    AudioInputStream audioIn = AudioSystem.getAudioInputStream(soundFile);
-                    Clip clip = AudioSystem.getClip();
-                    clip.addLineListener(event -> {
-                        if (event.getType() == LineEvent.Type.STOP) {
-                            clip.close();
-                            try {
-                                audioIn.close();
-                            } catch (Exception ignored) {
-                            }
-                        }
-                    });
-                    clip.open(audioIn);
-                    clip.start();
-                }
-            } catch (Exception e) {
-                LOGGER.error("Error playing sound: " + fileName, e);
+    public static void openSoundsFolder() {
+        try {
+            if (!SOUND_FOLDER.exists()) {
+                SOUND_FOLDER.mkdirs();
             }
+            net.minecraft.util.Util.getPlatform().openFile(SOUND_FOLDER);
+        } catch (Throwable t) {
+            LOGGER.error("[LiveVA] Failed to open sounds folder", t);
+        }
+    }
+
+    public static List<String> listAvailableSoundFiles() {
+        List<String> files = new ArrayList<>();
+        try {
+            if (!SOUND_FOLDER.exists()) {
+                SOUND_FOLDER.mkdirs();
+            }
+            File[] listed = SOUND_FOLDER.listFiles((dir, name) -> CustomAudioPlayer.isSupportedAudioFile(name));
+            if (listed != null) {
+                for (File f : listed) {
+                    if (f.isFile()) {
+                        files.add(f.getName());
+                    }
+                }
+                files.sort(String.CASE_INSENSITIVE_ORDER);
+            }
+        } catch (Throwable ignored) {}
+        return files;
+    }
+
+    public static SoundRule addCustomSoundRule(String trigger, String prefix, String suffix,
+            SoundMatchMode mode, String fileName, float volume) {
+        SoundRule rule = new SoundRule(trigger, prefix, suffix, mode, fileName, volume);
+        if (rule.trigger.isEmpty() || rule.fileName.isEmpty()) return null;
+        customSoundRules.add(rule);
+        customSounds.put(rule.trigger.toLowerCase(Locale.ROOT), rule.fileName);
+        saveCustomSounds();
+        return rule;
+    }
+
+    public static void removeCustomSoundRule(int index) {
+        if (index < 0 || index >= customSoundRules.size()) return;
+        SoundRule removed = customSoundRules.remove(index);
+        if (removed != null) {
+            customSounds.remove(removed.trigger.toLowerCase(Locale.ROOT));
+            for (SoundRule r : customSoundRules) {
+                if (r.trigger.equalsIgnoreCase(removed.trigger)) {
+                    customSounds.put(r.trigger.toLowerCase(Locale.ROOT), r.fileName);
+                    break;
+                }
+            }
+            saveCustomSounds();
+        }
+    }
+
+    public static void updateCustomSoundRuleVolume(int index, float newVolume) {
+        if (index < 0 || index >= customSoundRules.size()) return;
+        SoundRule r = customSoundRules.get(index);
+        if (r != null) {
+            r.volume = Math.max(0.05f, Math.min(1.50f, Math.round(newVolume * 20.0f) / 20.0f));
+            saveCustomSounds();
+        }
+    }
+
+    public static void playSound(String fileName) {
+        playSound(fileName, 1.0f);
+    }
+
+    public static void playSound(String fileName, float ruleVolume) {
+        if (fileName == null || fileName.trim().isEmpty()) return;
+        SCHEDULER.execute(() -> {
+            File soundFile = new File(SOUND_FOLDER, fileName);
+            CustomAudioPlayer.play(soundFile, ruleVolume * customSoundMasterVolume);
         });
     }
 
     private static void loadCustomSounds() {
+        customSounds.clear();
+        customSoundRules.clear();
+        boolean loadedRulesJson = false;
         try {
-            if (Files.exists(SOUNDS_FILE)) {
-                for (String line : Files.readAllLines(SOUNDS_FILE)) {
-                    if (line.contains("=")) {
-                        String[] parts = line.split("=", 2);
-                        customSounds.put(parts[0].trim().toLowerCase(), parts[1].trim());
+            if (Files.exists(SOUNDS_RULES_FILE)) {
+                String json = Files.readString(SOUNDS_RULES_FILE, StandardCharsets.UTF_8);
+                JsonElement el = JsonParser.parseString(json);
+                if (el != null && el.isJsonArray()) {
+                    for (JsonElement item : el.getAsJsonArray()) {
+                        if (!item.isJsonObject()) continue;
+                        JsonObject obj = item.getAsJsonObject();
+                        String trig = obj.has("trigger") ? obj.get("trigger").getAsString() : "";
+                        String pre = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
+                        String suf = obj.has("suffix") ? obj.get("suffix").getAsString() : "";
+                        SoundMatchMode mode = SoundMatchMode.fromString(obj.has("mode") ? obj.get("mode").getAsString() : "CONTAINS");
+                        String file = obj.has("fileName") ? obj.get("fileName").getAsString() : "";
+                        float vol = obj.has("volume") ? obj.get("volume").getAsFloat() : 1.0f;
+                        SoundRule rule = new SoundRule(trig, pre, suf, mode, file, vol);
+                        if (!rule.trigger.isEmpty() && !rule.fileName.isEmpty()) {
+                            customSoundRules.add(rule);
+                            customSounds.put(rule.trigger.toLowerCase(Locale.ROOT), rule.fileName);
+                        }
                     }
+                    loadedRulesJson = true;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {}
+
+        if (!loadedRulesJson) {
+            try {
+                if (Files.exists(SOUNDS_FILE)) {
+                    for (String line : Files.readAllLines(SOUNDS_FILE)) {
+                        if (line.contains("=")) {
+                            String[] parts = line.split("=", 2);
+                            String trig = parts[0].trim();
+                            String file = parts[1].trim();
+                            if (!trig.isEmpty() && !file.isEmpty()) {
+                                SoundRule rule = new SoundRule(trig, "", "", SoundMatchMode.CONTAINS, file, 1.0f);
+                                customSoundRules.add(rule);
+                                customSounds.put(rule.trigger.toLowerCase(Locale.ROOT), file);
+                            }
+                        }
+                    }
+                    if (!customSoundRules.isEmpty()) {
+                        saveCustomSounds();
+                    }
+                }
+            } catch (Exception ignored) {}
         }
     }
 
-    private static void saveCustomSounds() {
+    public static void saveCustomSounds() {
         try {
-            List<String> lines = new java.util.ArrayList<>();
-            for (Map.Entry<String, String> entry : customSounds.entrySet()) {
-                lines.add(entry.getKey() + "=" + entry.getValue());
+            JsonArray arr = new JsonArray();
+            List<String> legacyLines = new java.util.ArrayList<>();
+            for (SoundRule r : customSoundRules) {
+                if (r == null || r.trigger.isEmpty() || r.fileName.isEmpty()) continue;
+                JsonObject obj = new JsonObject();
+                obj.addProperty("trigger", r.trigger);
+                obj.addProperty("prefix", r.prefix != null ? r.prefix : "");
+                obj.addProperty("suffix", r.suffix != null ? r.suffix : "");
+                obj.addProperty("mode", (r.mode != null ? r.mode : SoundMatchMode.CONTAINS).name());
+                obj.addProperty("fileName", r.fileName);
+                obj.addProperty("volume", r.volume);
+                arr.add(obj);
+                legacyLines.add(r.trigger.toLowerCase(Locale.ROOT) + "=" + r.fileName);
             }
-            Files.write(SOUNDS_FILE, lines);
+            Files.writeString(SOUNDS_RULES_FILE, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(arr), StandardCharsets.UTF_8);
+            Files.write(SOUNDS_FILE, legacyLines);
         } catch (Exception ignored) {
         }
     }
@@ -3250,6 +3449,11 @@ public class LiveModClient implements ClientModInitializer {
                             case "notifyChanges":
                                 CosmeticManager.notifyChanges = Boolean.parseBoolean(value);
                                 break;
+                            case "customSoundMasterVolume":
+                                try {
+                                    customSoundMasterVolume = Math.max(0.0f, Math.min(1.5f, Float.parseFloat(value)));
+                                } catch (Exception ignored) {}
+                                break;
 
                         }
                     }
@@ -3289,6 +3493,7 @@ public class LiveModClient implements ClientModInitializer {
                     "cardAnimSpeed=" + cardAnimSpeed,
                     "cardOutlineShadow=" + cardOutlineShadow,
                     "cardGuiFont=" + cardGuiFont,
+                    "customSoundMasterVolume=" + customSoundMasterVolume,
                     "cardGuiBold=" + cardGuiBold,
                     "cosmeticsEnabled=" + CosmeticManager.cosmeticsEnabled,
                     "renderSizes=" + CosmeticManager.renderSizes,

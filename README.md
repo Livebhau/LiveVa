@@ -47,10 +47,10 @@ Managing your lists right inside chat is faster than ever.
 * **In-Game Math Engine:** Any player can type `!math <equation>` (e.g., `!math 250 * 4 + 10`) in Guild, Party, or Private messages to get an instant calculated reply.
 * **`!who` Auto-Reply:** Customizable quick reply triggered via `!who`.
 
-### 🎵 Custom Audio Alerts
+### 🎵 Custom Audio Alerts (`.wav`, `.mp3`, `.ogg`)
 Never miss an important message or rare drop, even when tabbed out!
-* Bind any `.wav` audio file to a custom text trigger in chat.
-* Place your `.wav` files inside `.minecraft/config/liveva_sounds/`.
+* Manage everything visually inside **`/va card` ➔ Sounds**: clickable folder audio picker, 1-click **`OPEN`** folder button, 5 match conditions (*Contains, Exact Match, Prefix + Text, Text + Suffix, Prefix + Text + Suffix*), per-rule & master volume controls, and instant preview playback.
+* Supports **`.wav`**, **`.mp3`**, and **`.ogg`** files inside `.minecraft/config/liveva_sounds/`.
 
 ---
 
@@ -76,7 +76,7 @@ Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted l
 **Whitelist & Sound Commands:**
 * `/va add <player_name>` - Add a player to your auto-accept whitelist.
 * `/va list` - Display everyone on your whitelist (Click `[✖]` to remove).
-* `/va addsound "<text_trigger>" <filename.wav>` - Bind a `.wav` sound to chat text.
+* `/va addsound "<text_trigger>" <file.wav|mp3|ogg>` - Bind a `.wav`, `.mp3`, or `.ogg` sound to chat text.
 * `/va listsounds` - View all active sound triggers (Click `[✖]` to remove).
 
 **Custom Message Commands:**
