@@ -98,14 +98,4 @@ Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted l
 6. Drop the `.jar` file into your `.minecraft/mods` folder and launch the game!
 
 ---
-
-## 🛠️ Building From Source
-
-```bash
-./gradlew build -x test
-```
-
-The compiled JAR will be output to `build/libs/liveva-26.0.4.jar`.
-
----
-*Built for the Hypixel Skyblock Community.*
+*Created By: LiveBhai For the Hypixel Skyblock Community.*
