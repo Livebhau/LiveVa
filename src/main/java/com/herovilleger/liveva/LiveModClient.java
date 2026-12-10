@@ -51,7 +51,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -108,12 +107,12 @@ public class LiveModClient implements ClientModInitializer {
     public static float guiScale = 1.0f;
     public static float textScale = 1.0f;
     public static int guiTheme = 0; // 0=Magenta, 1=Ocean, 2=Emerald, 3=Gold, 4=Mauve
-    public static int cardGuiTheme = 0; // 0=LiveVA Aqua, 1=Neon Mint, 2=Amethyst, 3=Sunset Amber, 4=Rose Quartz, 5=Arctic Blue, 6=Obsidian, 7=Solar Lime
+    public static int cardGuiTheme = 5; // 0=LiveVA Aqua, 1=Neon Mint, 2=Amethyst, 3=Sunset Amber, 4=Rose Quartz, 5=Arctic Blue, 6=Obsidian, 7=Solar Lime
     public static float cardGuiOpacity = 0.88f;
     public static float cardAnimSpeed = 0.70f;
     public static boolean cardOutlineShadow = true;
-    public static int cardGuiFont = 0; // 0=Inter, 1=Montserrat, 2=Rajdhani, 3=Minecraft, 4=Uniform
-    public static boolean cardGuiBold = false;
+    public static int cardGuiFont = 4; // 0=Inter, 1=Montserrat, 2=Rajdhani, 3=Minecraft, 4=Uniform
+    public static boolean cardGuiBold = true;
 
     public static String pythonUsername = "";
     public static String welcomeTemplate = "Welcome {player} ( ﾟ◡ﾟ)/";
@@ -142,8 +141,6 @@ public class LiveModClient implements ClientModInitializer {
 
     private static KeyMapping openMenuKey;
     private static boolean openGuiNextTick = false;
-    private static boolean openNewGuiNextTick = false;
-    private static boolean openCardGuiNextTick = false;
     private static final List<LiveVaAddon> loadedAddons = new ArrayList<>();
 
     public static List<LiveVaAddon> getLoadedAddons() {
@@ -354,30 +351,25 @@ public class LiveModClient implements ClientModInitializer {
             String trig = trigger.toLowerCase(Locale.ROOT);
             String pre = prefix != null ? prefix.toLowerCase(Locale.ROOT).trim() : "";
             String suf = suffix != null ? suffix.toLowerCase(Locale.ROOT).trim() : "";
+            SoundMatchMode m = mode != null ? mode : SoundMatchMode.CONTAINS;
 
-            return switch (mode != null ? mode : SoundMatchMode.CONTAINS) {
-                case EXACT -> msg.equals(trig);
-                case CONTAINS -> msg.contains(trig);
-                case PREFIX_TEXT -> {
-                    int idx = msg.indexOf(trig);
-                    if (idx < 0) yield false;
-                    if (pre.isEmpty()) yield msg.endsWith(trig);
-                    yield msg.substring(0, idx).contains(pre);
-                }
-                case TEXT_SUFFIX -> {
-                    int idx = msg.indexOf(trig);
-                    if (idx < 0) yield false;
-                    if (suf.isEmpty()) yield msg.startsWith(trig);
-                    yield msg.substring(idx + trig.length()).contains(suf);
-                }
-                case PREFIX_TEXT_SUFFIX -> {
-                    int idx = msg.indexOf(trig);
-                    if (idx < 0) yield false;
-                    boolean preOk = pre.isEmpty() || msg.substring(0, idx).contains(pre);
-                    boolean sufOk = suf.isEmpty() || msg.substring(idx + trig.length()).contains(suf);
-                    yield preOk && sufOk;
-                }
-            };
+            if (m == SoundMatchMode.EXACT) {
+                return msg.equals(trig);
+            }
+            if (m == SoundMatchMode.CONTAINS) {
+                return msg.contains(trig);
+            }
+            int idx = msg.indexOf(trig);
+            if (idx < 0) return false;
+            if (m == SoundMatchMode.PREFIX_TEXT) {
+                return pre.isEmpty() ? msg.endsWith(trig) : msg.substring(0, idx).contains(pre);
+            }
+            if (m == SoundMatchMode.TEXT_SUFFIX) {
+                return suf.isEmpty() ? msg.startsWith(trig) : msg.substring(idx + trig.length()).contains(suf);
+            }
+            boolean preOk = pre.isEmpty() || msg.substring(0, idx).contains(pre);
+            boolean sufOk = suf.isEmpty() || msg.substring(idx + trig.length()).contains(suf);
+            return preOk && sufOk;
         }
 
         public String describePattern() {
@@ -526,7 +518,6 @@ public class LiveModClient implements ClientModInitializer {
             if (isLiveVaAddon) {
                 detectedAddonModIds.add(modId);
                 final String addonDisplayName = meta.getName() + " v" + meta.getVersion().getFriendlyString();
-                final boolean isGlowAddon = modId.contains("glow");
                 LOGGER.info("[LiveVA] Auto-detected installed Addon: " + addonDisplayName + " (" + modId + ")");
                 loadedAddons.add(new LiveVaAddon() {
                     private boolean localEnabled = true;
@@ -542,31 +533,11 @@ public class LiveModClient implements ClientModInitializer {
 
                     @Override
                     public boolean isEnabled() {
-                        if (isGlowAddon) {
-                            try {
-                                Class<?> cls = Class.forName("com.glowaddon.GlowAddonClient");
-                                boolean nativeGlow = cls.getField("useNativeGlow").getBoolean(null);
-                                boolean boxEsp = cls.getField("useBoxEsp").getBoolean(null);
-                                return nativeGlow || boxEsp;
-                            } catch (Throwable ignored) {
-                            }
-                        }
                         return localEnabled;
                     }
 
                     @Override
                     public boolean toggle() {
-                        if (isGlowAddon) {
-                            try {
-                                Class<?> cls = Class.forName("com.glowaddon.GlowAddonClient");
-                                boolean next = !isEnabled();
-                                cls.getField("useNativeGlow").setBoolean(null, next);
-                                cls.getField("useBoxEsp").setBoolean(null, next);
-                                cls.getMethod("saveConfig").invoke(null);
-                                return next;
-                            } catch (Throwable ignored) {
-                            }
-                        }
                         localEnabled = !localEnabled;
                         return localEnabled;
                     }
@@ -617,14 +588,9 @@ public class LiveModClient implements ClientModInitializer {
                         openGuiNextTick = true;
                         return 1;
                     })
-                    .then(ClientCommands.literal("new")
-                            .executes(context -> {
-                                openNewGuiNextTick = true;
-                                return 1;
-                            }))
                     .then(ClientCommands.literal("card")
                             .executes(context -> {
-                                openCardGuiNextTick = true;
+                                openGuiNextTick = true;
                                 return 1;
                             }))
                     .then(ClientCommands.literal("glow")
@@ -1109,9 +1075,7 @@ public class LiveModClient implements ClientModInitializer {
                                             } else {
                                                 mc.player.sendSystemMessage(Component.literal("§d§lLiveVA Local Nicknames (" + nicks.size() + ") §8(Only you see these):"));
                                                 for (Map.Entry<String, String> e : nicks.entrySet()) {
-                                                    String rawIgn = e.getKey();
-                                                    String safeIgn = rawIgn.length() > 1 ? rawIgn.charAt(0) + "\u200B" + rawIgn.substring(1) : rawIgn;
-                                                    mc.player.sendSystemMessage(Component.literal("§8• §f" + safeIgn + " §7➔ ")
+                                                    mc.player.sendSystemMessage(Component.literal("§8• §f" + e.getKey() + " §7➔ ")
                                                             .append(CosmeticManager.buildLocalNickPreview(e.getValue())));
                                                 }
                                             }
@@ -1177,9 +1141,8 @@ public class LiveModClient implements ClientModInitializer {
                                                 boolean applied = CosmeticManager.setLocalNick(target, alias);
                                                 Minecraft mc = Minecraft.getInstance();
                                                 if (mc.player != null) {
-                                                    String safeIgn = target.length() > 1 ? target.charAt(0) + "\u200B" + target.substring(1) : target;
                                                     if (applied) {
-                                                        mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + safeIgn + " §7➔ ")
+                                                        mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + target + " §7➔ ")
                                                                 .append(CosmeticManager.buildLocalNickPreview(alias)));
                                                     } else {
                                                         mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Removed local nickname for §e" + target + "§a."));
@@ -1194,16 +1157,15 @@ public class LiveModClient implements ClientModInitializer {
                                     client.player.sendSystemMessage(Component.literal("§b§lLiveVA Commands:\n" +
                                             "§e/va add <player> §7- Add to whitelist\n" +
                                             "§e/va list §7- View whitelist\n" +
-                                            "§e/va addsound \"<text>\" <file.wav|mp3|ogg> §7- Bind sound\n" +
+                                            "§e/va addsound \"<text>\" <file.wav|ogg> §7- Bind sound\n" +
                                             "§e/va listsounds §7- View active sounds\n" +
                                             "§e/va setwelcome <msg> §7- Set welcome msg\n" +
                                             "§e/va setboom <msg> §7- Set boom msg\n" +
                                             "§e/va setwho <msg> §7- Set !who auto-reply\n" +
                                             "§e/va setafk <msg> §7- Set AFK message\n" +
                                             "§e/va who §7- Toggle !who auto-reply\n" +
+                                            "§e/va §7- Open LiveVA Config GUI (8 Themes & 5 Fonts)\n" +
                                             "§e/va cosmetics §7- Free Halo, Wings, Size, NameColor & Text\n" +
-                                            "§e/va new §7- Open LiveVA Modern 3D Studio GUI\n" +
-                                            "§e/va card §7- Open LiveVA Card GUI (8 Themes & 5 Fonts)\n" +
                                             "§e/va cosmetics help §7- Full cosmetics commands list\n" +
                                             "§e/va cosmetics text <&bName|off> §7(self-only) | §enamecolor <anim:#HEX|off>\n" +
                                             "§e/va nick <player> <&bAlias|off> §7- Local-only nick for any player\n" +
@@ -1933,7 +1895,7 @@ public class LiveModClient implements ClientModInitializer {
         KeyMapping.Category categoryName = KeyMapping.Category
                 .register(Identifier.fromNamespaceAndPath("liveva", "category"));
         openMenuKey = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("Open VA Menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, categoryName));
+                new KeyMapping("Open VA Menu", InputConstants.KEY_RSHIFT, categoryName));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.level != null && client.level != lastWorld) {
@@ -1944,19 +1906,11 @@ public class LiveModClient implements ClientModInitializer {
             }
 
             while (openMenuKey.consumeClick())
-                client.gui.setScreen(new SbaGuiScreen());
+                client.gui.setScreen(new CardVaGuiScreen());
 
             if (openGuiNextTick) {
-                client.gui.setScreen(new SbaGuiScreen());
-                openGuiNextTick = false;
-            }
-            if (openNewGuiNextTick) {
-                client.gui.setScreen(new NewVaGuiScreen());
-                openNewGuiNextTick = false;
-            }
-            if (openCardGuiNextTick) {
                 client.gui.setScreen(new CardVaGuiScreen());
-                openCardGuiNextTick = false;
+                openGuiNextTick = false;
             }
 
             if (tickDelay > 0) {
@@ -3133,7 +3087,7 @@ public class LiveModClient implements ClientModInitializer {
             if (!SOUND_FOLDER.exists()) {
                 SOUND_FOLDER.mkdirs();
             }
-            net.minecraft.util.Util.getPlatform().openFile(SOUND_FOLDER);
+            VersionCompat.openFolder(SOUND_FOLDER);
         } catch (Throwable t) {
             LOGGER.error("[LiveVA] Failed to open sounds folder", t);
         }

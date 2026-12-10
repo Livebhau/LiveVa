@@ -10,6 +10,14 @@ base {
 	archivesName = project.archives_base_name
 }
 
+sourceSets {
+	main {
+		java {
+			srcDir(project.minecraft_version.toString().startsWith("26.3") ? "src/mc263/java" : "src/mc262/java")
+		}
+	}
+}
+
 repositories {
 	mavenCentral()
 }
@@ -27,17 +35,14 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-
-	// Lightweight pure-Java MP3 decoder (Jar-in-Jar bundled, ~105 KB)
-	implementation "javazoom:jlayer:1.0.1"
-	include "javazoom:jlayer:1.0.1"
 }
 
 processResources {
 	inputs.property "version", project.version
+	inputs.property "minecraft_version", project.minecraft_version
 
 	filesMatching("fabric.mod.json") {
-		expand "version": inputs.properties.version
+		expand "version": inputs.properties.version, "minecraft_version": inputs.properties.minecraft_version
 	}
 }
 

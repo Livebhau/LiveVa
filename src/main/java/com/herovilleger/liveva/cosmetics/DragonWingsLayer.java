@@ -39,7 +39,8 @@ public class DragonWingsLayer extends RenderLayer<AvatarRenderState, PlayerModel
         this.getParentModel().body.translateAndRotate(poseStack);
         poseStack.translate(0f, 0.09f, 0.15f);
         poseStack.scale(scale, scale, scale);
-        collector.submitModel(
+        com.herovilleger.liveva.VersionCompat.submitModel(
+                collector,
                 wingsModel,
                 state,
                 poseStack,
@@ -47,9 +48,7 @@ public class DragonWingsLayer extends RenderLayer<AvatarRenderState, PlayerModel
                 light,
                 OverlayTexture.NO_OVERLAY,
                 -1,
-                null,
-                state.outlineColor,
-                null
+                state.outlineColor
         );
         poseStack.popPose();
     }

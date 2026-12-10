@@ -1,6 +1,6 @@
-# 🚀 LiveVA | v26.0.4 (Fabric 26.2)
+# 🚀 LiveVA | v26.0.4 (Fabric 26.2 & 26.3)
 
-**LiveVA** is a lightweight, lag-free, client-side Fabric mod designed to elevate your multiplayer experience on Hypixel Skyblock. From 3D Cosmetics and animated gradient names to party automation, RNG auto-flexing, and 3 customizable in-game GUIs — LiveVA keeps everything fast, clean, and effortless.
+**LiveVA** is a lightweight, lag-free, client-side Fabric mod designed to elevate your multiplayer experience on Hypixel Skyblock. From 3D Cosmetics and animated gradient names to party automation, RNG auto-flexing, Custom Sound Alerts, and a sleek in-game Card GUI — LiveVA keeps everything fast, clean, and effortless.
 
 *Note: This mod solely provides client-side visual/audio utilities and chat-command helpers. It strictly adheres to server rules and does NOT automate player movement, combat, or inventory management. Private backend endpoints and external web API requests are omitted from this public source repository.*
 
@@ -8,11 +8,10 @@
 
 ## 🌟 The Ultimate Feature List
 
-### 🎛️ 3 Premium In-Game GUIs (NEW)
-Manage every setting without ever touching a config file — and switch between 3 complete interfaces anytime!
-* **Card GUI (`/va card`):** Ultra-smooth SDF anti-aliased rounded cards, **8 original LiveVA color themes** (*LiveVA Aqua, Neon Mint, Amethyst, Sunset Amber, Rose Quartz, Arctic Blue, Obsidian, Solar Lime*), **5 selectable fonts** (*Inter, Montserrat, Rajdhani, Minecraft, Uniform*), Bold UI Text toggle, per-tab scroll memory, right-click `Restore Default`, Live 3D Cosmetics Doll preview, and a built-in Visual Hub.
-* **Modern 3D Studio GUI (`/va new`):** Clean studio layout with live cosmetics preview and quick controls.
-* **Classic GUI (`Right Shift` or `/va`):** Fast, dark-themed categorized menu (*General, Party & Text, Dungeons, Slayer & Brand, Cosmetics, Addons*).
+### 🎛️ Modern In-Game Card GUI (`/va` or `Right Shift`)
+Manage every setting without ever touching a config file!
+* **Sleek Card Interface:** Ultra-smooth SDF anti-aliased rounded cards, **8 original LiveVA color themes** (Default: *Arctic Blue*, plus *LiveVA Aqua, Neon Mint, Amethyst, Sunset Amber, Rose Quartz, Obsidian, Solar Lime*), **5 selectable fonts** (Default: *Uniform*, plus *Inter, Montserrat, Rajdhani, Minecraft*), Bold UI Text toggle (Default: ON), per-tab scroll memory, right-click `Restore Default`, Live 3D Cosmetics Doll preview, and a built-in Visual Hub.
+* **Categorized Tabs:** *General, Party & Text, Sounds, Dungeons, Slayer & Brand, Cosmetics, Addons*.
 * **Instant Auto-Save:** Every toggle and input is saved automatically to your local config.
 
 ### ✨ Free 3D Cosmetics & Zero-Lag Text Engine (NEW)
@@ -47,10 +46,10 @@ Managing your lists right inside chat is faster than ever.
 * **In-Game Math Engine:** Any player can type `!math <equation>` (e.g., `!math 250 * 4 + 10`) in Guild, Party, or Private messages to get an instant calculated reply.
 * **`!who` Auto-Reply:** Customizable quick reply triggered via `!who`.
 
-### 🎵 Custom Audio Alerts (`.wav`, `.mp3`, `.ogg`)
+### 🎵 Custom Audio Alerts (`.wav`, `.ogg`)
 Never miss an important message or rare drop, even when tabbed out!
-* Manage everything visually inside **`/va card` ➔ Sounds**: clickable folder audio picker, 1-click **`OPEN`** folder button, 5 match conditions (*Contains, Exact Match, Prefix + Text, Text + Suffix, Prefix + Text + Suffix*), per-rule & master volume controls, and instant preview playback.
-* Supports **`.wav`**, **`.mp3`**, and **`.ogg`** files inside `.minecraft/config/liveva_sounds/`.
+* Manage everything visually inside **`/va` ➔ Sounds**: clickable folder audio picker, 1-click **`OPEN`** folder button, 5 match conditions (*Contains, Exact Match, Prefix + Text, Text + Suffix, Prefix + Text + Suffix*), per-rule & master volume controls, and instant non-overlapping preview playback.
+* Supports **`.wav`** and **`.ogg`** files inside `.minecraft/config/liveva_sounds/` (100% built-in, zero external dependencies).
 
 ---
 
@@ -58,10 +57,8 @@ Never miss an important message or rare drop, even when tabbed out!
 
 Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted list!
 
-**GUI Commands:**
-* `/va` *(or `Right Shift`)* - Open the Classic LiveVA GUI.
-* `/va new` - Open the Modern 3D Studio GUI.
-* `/va card` - Open the Modern Card GUI (8 Themes & 5 Fonts).
+**GUI Command:**
+* `/va` *(or `Right Shift`)* - Open the LiveVA Config GUI (8 Themes & 5 Fonts).
 
 **Cosmetics & Local Nickname Commands:**
 * `/va cosmetics text <&bName|off>` - Set a self-only custom alias (visible only to you).
@@ -76,7 +73,7 @@ Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted l
 **Whitelist & Sound Commands:**
 * `/va add <player_name>` - Add a player to your auto-accept whitelist.
 * `/va list` - Display everyone on your whitelist (Click `[✖]` to remove).
-* `/va addsound "<text_trigger>" <file.wav|mp3|ogg>` - Bind a `.wav`, `.mp3`, or `.ogg` sound to chat text.
+* `/va addsound "<text_trigger>" <file.wav|ogg>` - Bind a `.wav` or `.ogg` sound to chat text.
 * `/va listsounds` - View all active sound triggers (Click `[✖]` to remove).
 
 **Custom Message Commands:**
@@ -90,9 +87,9 @@ Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted l
 
 ## 📥 Installation & Requirements
 
-1. **Minecraft Version:** `26.2`
+1. **Minecraft Version:** `26.2` or `26.3` (separate release JARs provided)
 2. **Mod Loader:** [Fabric Loader](https://fabricmc.net/) (`0.19.5+`)
-3. **Dependencies:** [Fabric API](https://modrinth.com/mod/fabric-api) (`0.161.0+26.2`)
+3. **Dependencies:** [Fabric API](https://modrinth.com/mod/fabric-api) (`0.161.0+26.2` for 26.2 / `0.163.0+26.3` for 26.3)
 4. **Java:** Java 25
 5. Download the latest `liveva-26.0.4.jar`.
 6. Drop the `.jar` file into your `.minecraft/mods` folder and launch the game!

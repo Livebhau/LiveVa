@@ -1,36 +1,53 @@
 package com.herovilleger.liveva;
 
-import javazoom.jl.decoder.Bitstream;
-import javazoom.jl.decoder.Decoder;
-import javazoom.jl.decoder.Header;
-import javazoom.jl.decoder.SampleBuffer;
 import org.lwjgl.stb.STBVorbis;
+import org.lwjgl.stb.STBVorbisInfo;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.system.libc.LibCStdlib;
 
 import javax.sound.sampled.*;
-import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Lightweight, zero-lag, crash-safe multi-format audio player for LiveVA Custom Sound Alerts.
- * Supports .wav (Java Sound), .mp3 (JLayer pure-Java), and .ogg (LWJGL STBVorbis) with unified volume control.
+ * Supports .wav (Java Sound) and .ogg (LWJGL STBVorbis streaming) with unified volume control and zero nested JARs.
+ * Starting a new sound automatically stops any currently playing sound so tracks never overlap.
  */
 public final class CustomAudioPlayer {
+
+    private static final AtomicLong PLAYBACK_GEN = new AtomicLong(0L);
+    private static volatile Clip activeClip = null;
+    private static volatile SourceDataLine activeLine = null;
 
     private CustomAudioPlayer() {}
 
     public static boolean isSupportedAudioFile(String fileName) {
         if (fileName == null) return false;
         String lower = fileName.toLowerCase(Locale.ROOT);
-        return lower.endsWith(".wav") || lower.endsWith(".mp3") || lower.endsWith(".ogg");
+        return lower.endsWith(".wav") || lower.endsWith(".ogg");
+    }
+
+    public static void stopCurrent() {
+        PLAYBACK_GEN.incrementAndGet();
+        Clip c = activeClip;
+        activeClip = null;
+        if (c != null) {
+            try { c.stop(); } catch (Throwable ignored) {}
+            try { c.close(); } catch (Throwable ignored) {}
+        }
+        SourceDataLine l = activeLine;
+        activeLine = null;
+        if (l != null) {
+            try { l.stop(); } catch (Throwable ignored) {}
+            try { l.flush(); } catch (Throwable ignored) {}
+            try { l.close(); } catch (Throwable ignored) {}
+        }
     }
 
     public static void play(File soundFile, float effectiveVolume) {
@@ -38,30 +55,39 @@ public final class CustomAudioPlayer {
         float vol = Math.max(0.0f, Math.min(2.25f, effectiveVolume));
         if (vol <= 0.001f) return;
 
+        stopCurrent();
+        final long myGen = PLAYBACK_GEN.incrementAndGet();
+
         String lower = soundFile.getName().toLowerCase(Locale.ROOT);
         try {
-            if (lower.endsWith(".mp3")) {
-                playMp3(soundFile, vol);
-            } else if (lower.endsWith(".ogg")) {
-                playOgg(soundFile, vol);
+            if (lower.endsWith(".ogg")) {
+                playOgg(soundFile, vol, myGen);
             } else {
-                playWav(soundFile, vol);
+                playWav(soundFile, vol, myGen);
             }
         } catch (Throwable t) {
-            LiveModClient.LOGGER.error("[LiveVA] Error playing sound: " + soundFile.getName(), t);
+            if (PLAYBACK_GEN.get() == myGen) {
+                LiveModClient.LOGGER.error("[LiveVA] Error playing sound: " + soundFile.getName(), t);
+            }
         }
     }
 
-    private static void playWav(File soundFile, float effectiveVolume) throws Exception {
+    private static void playWav(File soundFile, float effectiveVolume, long myGen) throws Exception {
         AudioInputStream audioIn = AudioSystem.getAudioInputStream(soundFile);
         Clip clip = AudioSystem.getClip();
         clip.addLineListener(event -> {
             if (event.getType() == LineEvent.Type.STOP) {
+                if (activeClip == clip) activeClip = null;
                 try { clip.close(); } catch (Throwable ignored) {}
                 try { audioIn.close(); } catch (Throwable ignored) {}
             }
         });
         clip.open(audioIn);
+        if (PLAYBACK_GEN.get() != myGen) {
+            try { clip.close(); } catch (Throwable ignored) {}
+            try { audioIn.close(); } catch (Throwable ignored) {}
+            return;
+        }
         try {
             if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
                 FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
@@ -70,73 +96,17 @@ public final class CustomAudioPlayer {
                 gain.setValue(dB);
             }
         } catch (Throwable ignored) {}
+        activeClip = clip;
         clip.start();
     }
 
-    private static void playMp3(File soundFile, float effectiveVolume) throws Exception {
-        Bitstream bitstream = null;
-        SourceDataLine line = null;
-        try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(soundFile))) {
-            bitstream = new Bitstream(bis);
-            Decoder decoder = new Decoder();
-            byte[] pcmBytes = new byte[4608];
-
-            Header header;
-            while ((header = bitstream.readFrame()) != null) {
-                SampleBuffer output = (SampleBuffer) decoder.decodeFrame(header, bitstream);
-                if (output != null) {
-                    int len = output.getBufferLength();
-                    if (len > 0) {
-                        if (line == null) {
-                            AudioFormat format = new AudioFormat(
-                                    output.getSampleFrequency(),
-                                    16,
-                                    output.getChannelCount(),
-                                    true,
-                                    false
-                            );
-                            DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
-                            line = (SourceDataLine) AudioSystem.getLine(info);
-                            line.open(format);
-                            line.start();
-                        }
-                        int byteCount = len * 2;
-                        if (pcmBytes.length < byteCount) {
-                            pcmBytes = new byte[byteCount];
-                        }
-                        short[] samples = output.getBuffer();
-                        for (int i = 0; i < len; i++) {
-                            int scaled = Math.round(samples[i] * effectiveVolume);
-                            if (scaled > 32767) scaled = 32767;
-                            else if (scaled < -32768) scaled = -32768;
-                            pcmBytes[i * 2] = (byte) (scaled & 0xFF);
-                            pcmBytes[i * 2 + 1] = (byte) ((scaled >> 8) & 0xFF);
-                        }
-                        line.write(pcmBytes, 0, byteCount);
-                    }
-                }
-                bitstream.closeFrame();
-            }
-            if (line != null) {
-                line.drain();
-            }
-        } finally {
-            if (line != null) {
-                try { line.stop(); } catch (Throwable ignored) {}
-                try { line.close(); } catch (Throwable ignored) {}
-            }
-            if (bitstream != null) {
-                try { bitstream.close(); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
-    private static void playOgg(File soundFile, float effectiveVolume) throws Exception {
+    private static void playOgg(File soundFile, float effectiveVolume, long myGen) throws Exception {
         byte[] fileBytes = Files.readAllBytes(soundFile.toPath());
-        if (fileBytes.length == 0) return;
+        if (fileBytes.length == 0 || PLAYBACK_GEN.get() != myGen) return;
 
         ByteBuffer nativeBuf = MemoryUtil.memAlloc(fileBytes.length);
-        ShortBuffer pcm = null;
+        ShortBuffer pcmBuf = MemoryUtil.memAllocShort(4096);
+        long decoder = 0L;
         SourceDataLine line = null;
         try {
             nativeBuf.put(fileBytes);
@@ -145,47 +115,56 @@ public final class CustomAudioPlayer {
             int channels;
             int sampleRate;
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer chBuf = stack.mallocInt(1);
-                IntBuffer srBuf = stack.mallocInt(1);
-                pcm = STBVorbis.stb_vorbis_decode_memory(nativeBuf, chBuf, srBuf);
-                if (pcm == null) {
+                IntBuffer errBuf = stack.mallocInt(1);
+                decoder = STBVorbis.stb_vorbis_open_memory(nativeBuf, errBuf, null);
+                if (decoder == 0L || PLAYBACK_GEN.get() != myGen) {
                     return;
                 }
-                channels = chBuf.get(0);
-                sampleRate = srBuf.get(0);
+                STBVorbisInfo info = STBVorbisInfo.malloc(stack);
+                STBVorbis.stb_vorbis_get_info(decoder, info);
+                channels = info.channels();
+                sampleRate = info.sample_rate();
             }
 
             AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false);
-            DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
-            line = (SourceDataLine) AudioSystem.getLine(info);
+            DataLine.Info lineInfo = new DataLine.Info(SourceDataLine.class, format);
+            line = (SourceDataLine) AudioSystem.getLine(lineInfo);
             line.open(format);
+            if (PLAYBACK_GEN.get() != myGen) return;
+            activeLine = line;
             line.start();
 
-            int totalSamples = pcm.remaining();
-            int chunkSamples = 4096;
-            byte[] outBytes = new byte[chunkSamples * 2];
-            int idx = 0;
-            while (idx < totalSamples) {
-                int count = Math.min(chunkSamples, totalSamples - idx);
-                for (int i = 0; i < count; i++) {
-                    int scaled = Math.round(pcm.get(idx + i) * effectiveVolume);
+            byte[] outBytes = new byte[4096 * 2];
+            while (PLAYBACK_GEN.get() == myGen) {
+                pcmBuf.clear();
+                int samplesPerChannel = STBVorbis.stb_vorbis_get_samples_short_interleaved(decoder, channels, pcmBuf);
+                if (samplesPerChannel <= 0) break;
+                int totalSamples = samplesPerChannel * channels;
+                for (int i = 0; i < totalSamples; i++) {
+                    int scaled = Math.round(pcmBuf.get(i) * effectiveVolume);
                     if (scaled > 32767) scaled = 32767;
                     else if (scaled < -32768) scaled = -32768;
                     outBytes[i * 2] = (byte) (scaled & 0xFF);
                     outBytes[i * 2 + 1] = (byte) ((scaled >> 8) & 0xFF);
                 }
-                line.write(outBytes, 0, count * 2);
-                idx += count;
+                if (PLAYBACK_GEN.get() != myGen) break;
+                line.write(outBytes, 0, totalSamples * 2);
             }
-            line.drain();
+            if (PLAYBACK_GEN.get() == myGen) {
+                line.drain();
+            } else {
+                line.flush();
+            }
         } finally {
             if (line != null) {
+                if (activeLine == line) activeLine = null;
                 try { line.stop(); } catch (Throwable ignored) {}
                 try { line.close(); } catch (Throwable ignored) {}
             }
-            if (pcm != null) {
-                LibCStdlib.free(pcm);
+            if (decoder != 0L) {
+                STBVorbis.stb_vorbis_close(decoder);
             }
+            MemoryUtil.memFree(pcmBuf);
             MemoryUtil.memFree(nativeBuf);
         }
     }

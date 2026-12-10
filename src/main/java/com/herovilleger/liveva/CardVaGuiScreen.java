@@ -16,7 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -92,7 +92,7 @@ public class CardVaGuiScreen extends Screen {
             "General", "Party & Text", "Sounds", "Dungeons", "Slayer & Brand", "Cosmetics", "Addons"
     };
     private static final String[] HUB_CATEGORIES = {
-            "GUI & Visual", "Switch GUI"
+            "GUI & Visual"
     };
 
     // Active Palette
@@ -521,9 +521,8 @@ public class CardVaGuiScreen extends Screen {
             }
             boolean applied = CosmeticManager.setLocalNick(target, nickAliasInput);
             if (minecraft != null && minecraft.player != null) {
-                String safeIgn = target.length() > 1 ? target.charAt(0) + "\u200B" + target.substring(1) : target;
                 if (applied) {
-                    minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + safeIgn + " §7➔ ")
+                    minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + target + " §7➔ ")
                             .append(CosmeticManager.buildLocalNickPreview(nickAliasInput)));
                 } else {
                     minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Removed local nickname for §e" + target + "§a."));
@@ -539,9 +538,7 @@ public class CardVaGuiScreen extends Screen {
                 } else {
                     minecraft.player.sendSystemMessage(Component.literal("§d§lLiveVA Local Nicknames (" + nicks.size() + "):"));
                     for (Map.Entry<String, String> e : nicks.entrySet()) {
-                        String rawIgn = e.getKey();
-                        String safeIgn = rawIgn.length() > 1 ? rawIgn.charAt(0) + "\u200B" + rawIgn.substring(1) : rawIgn;
-                        minecraft.player.sendSystemMessage(Component.literal("§8• §f" + safeIgn + " §7➔ ")
+                        minecraft.player.sendSystemMessage(Component.literal("§8• §f" + e.getKey() + " §7➔ ")
                                 .append(CosmeticManager.buildLocalNickPreview(e.getValue())));
                     }
                 }
@@ -699,18 +696,18 @@ public class CardVaGuiScreen extends Screen {
                     LiveModClient.cardGuiTheme = idx;
                     syncPalette();
                     markConfigDirty();
-                }).withReset(() -> { LiveModClient.cardGuiTheme = 0; syncPalette(); markConfigDirty(); }));
+                }).withReset(() -> { LiveModClient.cardGuiTheme = 5; syncPalette(); markConfigDirty(); }));
         hubItems.add(new DropdownCard("GUI & Visual", "GUI Font", "Choose from 5 open-source & Minecraft UI fonts",
                 FONT_NAMES,
                 () -> Math.max(0, Math.min(FONT_NAMES.length - 1, LiveModClient.cardGuiFont)),
                 idx -> {
                     LiveModClient.cardGuiFont = idx;
                     markConfigDirty();
-                }).withReset(() -> { LiveModClient.cardGuiFont = 0; markConfigDirty(); }));
+                }).withReset(() -> { LiveModClient.cardGuiFont = 4; markConfigDirty(); }));
         hubItems.add(new ToggleCard("GUI & Visual", "Bold UI Text", "Makes all GUI labels, descriptions & controls Bold",
                 () -> LiveModClient.cardGuiBold,
                 v -> { LiveModClient.cardGuiBold = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.cardGuiBold = false; markConfigDirty(); }));
+                .withReset(() -> { LiveModClient.cardGuiBold = true; markConfigDirty(); }));
         hubItems.add(new SliderCard("GUI & Visual", "GUI Opacity", "Controls config panel transparency",
                 0.45f, 1.00f, 0.05f, "",
                 () -> LiveModClient.cardGuiOpacity,
@@ -731,12 +728,7 @@ public class CardVaGuiScreen extends Screen {
                 v -> { LiveModClient.cardOutlineShadow = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.cardOutlineShadow = true; markConfigDirty(); }));
 
-        // ---------- HUB: SWITCH GUI ----------
-        hubItems.add(new ButtonCard("Switch GUI", "Classic LiveVA GUI (/va)", "Switch back to the original classic LiveVA interface",
-                "OPEN", () -> startCloseTo(new SbaGuiScreen())));
-        hubItems.add(new ButtonCard("Switch GUI", "Studio GUI (/va new)", "Open the LiveVA Modern 3D Studio GUI",
-                "OPEN", () -> startCloseTo(new NewVaGuiScreen())));
-        hubItems.add(new ButtonCard("Switch GUI", "Upload & Sync Cosmetics", "Push your current cosmetics live to all LiveVA players",
+        hubItems.add(new ButtonCard("GUI & Visual", "Upload & Sync Cosmetics", "Push your current cosmetics live to all LiveVA players",
                 "SYNC", () -> {
                     cosmeticsDirty = false;
                     CosmeticManager.saveAndSyncSelf();
@@ -823,11 +815,6 @@ public class CardVaGuiScreen extends Screen {
         drawVerticalGradientRounded(ctx, winX, winY, winW, winH,
                 withAlpha(pPanelStart, panelAlpha), withAlpha(pPanelEnd, panelAlpha), 11);
 
-        // LiveVA signature top accent gradient ribbon
-        drawHGradientRounded(ctx, winX + 10, winY + 1, winW - 20, 2,
-                withAlpha(pAccent, (int) (240 * alphaMul)),
-                withAlpha(pAccentGlow, (int) (240 * alphaMul)), 1);
-
         // Smooth anti-aliased outer border
         drawRoundedHollowRect(ctx, winX, winY, winW, winH, withAlpha(pBorder, (int) (210 * alphaMul)), 11);
 
@@ -869,31 +856,11 @@ public class CardVaGuiScreen extends Screen {
         ctx.blit(RenderPipelines.GUI_TEXTURED, LOGO_TEX, iconX + 2, iconY + 2, 0f, 0f, 24, 24, 24, 24);
         drawRoundedHollowRect(ctx, iconX, iconY, 28, 28, withAlpha(pBorder, (int) (195 * alphaMul)), 7);
 
-        int brandMaxW = (!hubMode && sidebarW >= 152) ? (sidebarW - 92) : (sidebarW - 52);
+        int brandMaxW = sidebarW - 52;
         drawUiText(ctx, ellipsize("LiveVA", brandMaxW, true), iconX + 34, winY + 11,
                 withAlpha(pText, (int) (255 * alphaMul)), true, true);
-        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "CONFIG", brandMaxW, false), iconX + 34, winY + 23,
+        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "by LiveBhai", brandMaxW, false), iconX + 34, winY + 23,
                 withAlpha(pMuted, (int) (235 * alphaMul)), false, true);
-
-        if (!hubMode && sidebarW >= 152) {
-            int b2X = winX + sidebarW - 25;
-            int b1X = b2X - 21;
-            int by = winY + 14;
-            boolean h1 = isIn(mouseX, mouseY, b1X, by, 18, 18);
-            boolean h2 = isIn(mouseX, mouseY, b2X, by, 18, 18);
-
-            drawRoundedRect(ctx, b1X, by, 18, 18, withAlpha(pBtnSurface, (int) ((h1 ? 240 : 195) * alphaMul)), 5);
-            drawRoundedHollowRect(ctx, b1X, by, 18, 18, withAlpha(h1 ? pAccentHot : pBorder, (int) (200 * alphaMul)), 5);
-            int w1 = uiWidth("V", true);
-            drawUiText(ctx, "V", b1X + (18 - w1) / 2, by + 5, withAlpha(h1 ? pAccentHot : pText, (int) (255 * alphaMul)), true, true);
-            if (h1) hoverTooltip = "Switch to Classic /va GUI";
-
-            drawRoundedRect(ctx, b2X, by, 18, 18, withAlpha(pBtnSurface, (int) ((h2 ? 240 : 195) * alphaMul)), 5);
-            drawRoundedHollowRect(ctx, b2X, by, 18, 18, withAlpha(h2 ? pAccentHot : pBorder, (int) (200 * alphaMul)), 5);
-            int w2 = uiWidth("N", true);
-            drawUiText(ctx, "N", b2X + (18 - w2) / 2, by + 5, withAlpha(h2 ? pAccentHot : pText, (int) (255 * alphaMul)), true, true);
-            if (h2) hoverTooltip = "Switch to Studio /va new GUI";
-        }
 
         // Category List
         String[] cats = hubMode ? HUB_CATEGORIES : MAIN_CATEGORIES;
@@ -996,14 +963,14 @@ public class CardVaGuiScreen extends Screen {
         drawRoundedHollowRect(ctx, gearX, by, 22, 22, withAlpha(gearHov ? pAccentHot : pBorder, (int) (205 * alphaMul)), 6);
         String gearSym = hubMode ? "<" : "\u2699";
         int gw = uiWidth(gearSym, true);
-        drawUiText(ctx, gearSym, gearX + (22 - gw) / 2, by + 6,
+        drawUiText(ctx, gearSym, gearX + (22 - gw + 1) / 2, by + 6,
                 withAlpha(gearHov ? pAccentHot : pText, (int) (255 * alphaMul)), true, true);
         if (gearHov) hoverTooltip = hubMode ? "Back to Main Config" : "GUI & Visual Theme Hub";
 
         drawRoundedRect(ctx, closeX, by, 22, 22, withAlpha(pBtnSurface, (int) ((closeHov ? 240 : 195) * alphaMul)), 6);
         drawRoundedHollowRect(ctx, closeX, by, 22, 22, withAlpha(closeHov ? 0xFFF43F5E : pBorder, (int) (205 * alphaMul)), 6);
-        int cw = uiWidth("x", true);
-        drawUiText(ctx, "x", closeX + (22 - cw) / 2, by + 6,
+        int cw = uiWidth("X", true);
+        drawUiText(ctx, "X", closeX + (22 - cw + 1) / 2, by + 7,
                 withAlpha(closeHov ? 0xFFFF8A9B : pText, (int) (255 * alphaMul)), true, true);
 
         if (hubMode) {
@@ -1015,9 +982,11 @@ public class CardVaGuiScreen extends Screen {
             drawUiText(ctx, title, rx + 14, winY + 10, withAlpha(pText, (int) (255 * alphaMul)), true, true);
             drawUiText(ctx, sub, rx + 14, winY + 24, withAlpha(pMuted, (int) (235 * alphaMul)), false, true);
         } else {
-            int sw = Math.min(230, Math.max(130, rw - 104));
-            int sx = rx + (rw - 66 - sw) / 2;
-            int sy = winY + 12;
+            int sw = Math.min(240, Math.max(130, winW - 260));
+            int minSx = winX + 118;
+            int maxSx = gearX - sw - 12;
+            int sx = Math.max(minSx, Math.min(maxSx, winX + (winW - sw) / 2));
+            int sy = winY + (headerH - 22) / 2;
             boolean focused = (focusedBox == searchBox);
             boolean hov = isIn(mouseX, mouseY, sx, sy, sw, 22);
             drawRoundedRect(ctx, sx, sy, sw, 22, withAlpha(pModalSurface, (int) (240 * alphaMul)), 6);
@@ -1139,13 +1108,28 @@ public class CardVaGuiScreen extends Screen {
     }
 
     private void renderFloatingTooltip(GuiGraphicsExtractor ctx, int mouseX, int mouseY, String tip, float alphaMul) {
-        int tw = uiWidth(tip, false) + 16;
-        int th = 21;
-        int tx = Math.min(this.width - tw - 8, mouseX + 12);
-        int ty = Math.min(this.height - th - 8, mouseY + 10);
+        int maxTipW = Math.min(260, Math.max(140, this.width - 32));
+        List<String> lines = wrapLines(tip, maxTipW, 3);
+        int textW = 0;
+        for (String line : lines) {
+            textW = Math.max(textW, uiWidth(line, false));
+        }
+        int tw = textW + 16;
+        int th = 10 + lines.size() * 11;
+        int tx = mouseX + 12;
+        if (tx + tw > this.width - 8) {
+            tx = Math.max(8, mouseX - tw - 10);
+        }
+        tx = Math.max(8, Math.min(this.width - tw - 8, tx));
+        int ty = mouseY + 12;
+        if (ty + th > this.height - 8) {
+            ty = Math.max(8, mouseY - th - 8);
+        }
         drawRoundedRect(ctx, tx, ty, tw, th, withAlpha(pModalSurface, (int) (248 * alphaMul)), 6);
         drawRoundedHollowRect(ctx, tx, ty, tw, th, withAlpha(pAccent, (int) (215 * alphaMul)), 6);
-        drawUiText(ctx, tip, tx + 8, ty + 6, withAlpha(pText, (int) (255 * alphaMul)), false, true);
+        for (int i = 0; i < lines.size(); i++) {
+            drawUiText(ctx, lines.get(i), tx + 8, ty + 6 + i * 11, withAlpha(pText, (int) (255 * alphaMul)), false, true);
+        }
     }
 
     // ===================== INPUT HANDLING =====================
@@ -1155,7 +1139,10 @@ public class CardVaGuiScreen extends Screen {
         if (isClosing) return false;
         int mx = (int) click.x();
         int my = (int) click.y();
-        int btn = click.button();
+        int rawBtn = click.button();
+        int btn = (rawBtn == InputConstants.MOUSE_BUTTON_LEFT) ? 0
+                : (rawBtn == InputConstants.MOUSE_BUTTON_RIGHT) ? 1
+                : -1;
         if (btn != 0 && btn != 1) return super.mouseClicked(click, doubled);
 
         // 0. Right-click context menu capture
@@ -1204,28 +1191,13 @@ public class CardVaGuiScreen extends Screen {
             return true;
         }
 
-        // 3. Sidebar quick-switch buttons
-        if (!hubMode && sidebarW >= 152 && btn == 0) {
-            int b2X = winX + sidebarW - 25;
-            int b1X = b2X - 21;
-            int sby = winY + 14;
-            if (isIn(mx, my, b1X, sby, 18, 18)) {
-                startCloseTo(new SbaGuiScreen());
-                return true;
-            }
-            if (isIn(mx, my, b2X, sby, 18, 18)) {
-                startCloseTo(new NewVaGuiScreen());
-                return true;
-            }
-        }
-
-        // 4. Search box click
+        // 3. Search box click
         if (!hubMode && btn == 0) {
-            int rx = winX + sidebarW + 1;
-            int rw = winW - sidebarW - 1;
-            int sw = Math.min(230, Math.max(130, rw - 104));
-            int sx = rx + (rw - 66 - sw) / 2;
-            int sy = winY + 12;
+            int sw = Math.min(240, Math.max(130, winW - 260));
+            int minSx = winX + 118;
+            int maxSx = gearX - sw - 12;
+            int sx = Math.max(minSx, Math.min(maxSx, winX + (winW - sw) / 2));
+            int sy = winY + (headerH - 22) / 2;
             if (isIn(mx, my, sx, sy, sw, 22)) {
                 setFocusedBox(searchBox);
                 searchBox.cursorToEnd();
@@ -1264,13 +1236,13 @@ public class CardVaGuiScreen extends Screen {
                     long now = System.currentTimeMillis();
                     if (resetConfirmUntilMs > now) {
                         resetConfirmUntilMs = 0L;
-                        LiveModClient.cardGuiTheme = 0;
+                        LiveModClient.cardGuiTheme = 5;
                         LiveModClient.cardGuiOpacity = 0.88f;
                         LiveModClient.guiScale = 1.0f;
                         LiveModClient.cardAnimSpeed = 0.70f;
                         LiveModClient.cardOutlineShadow = true;
-                        LiveModClient.cardGuiFont = 0;
-                        LiveModClient.cardGuiBold = false;
+                        LiveModClient.cardGuiFont = 4;
+                        LiveModClient.cardGuiBold = true;
                         syncPalette();
                         computeLayout();
                         markConfigDirty();
@@ -1375,10 +1347,9 @@ public class CardVaGuiScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        int mods = event.modifiers();
-        boolean ctrl = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
+        boolean ctrl = event.hasControlDown();
 
-        if (key == GLFW.GLFW_KEY_ESCAPE) {
+        if (key == InputConstants.KEY_ESCAPE) {
             if (contextMenuCard != null) {
                 contextMenuCard = null;
                 return true;
@@ -1402,7 +1373,7 @@ public class CardVaGuiScreen extends Screen {
             startCloseTo(null);
             return true;
         }
-        if (ctrl && key == GLFW.GLFW_KEY_F && !hubMode) {
+        if (ctrl && key == InputConstants.KEY_F && !hubMode) {
             setFocusedBox(searchBox);
             searchBox.cursorToEnd();
             return true;
@@ -1936,8 +1907,6 @@ public class CardVaGuiScreen extends Screen {
                     ctx.enableScissor(px, sy1, x + w - 12, sy2);
                     ctx.text(font, prev, px, y + 8, withAlpha(0xFFFFFFFF, (int) (255 * alphaMul)), true);
                     ctx.disableScissor();
-                    // Restore outer scroll scissor
-                    ctx.enableScissor(contentX - 3, contentY, contentX + contentW + 4, contentY + contentH);
                 }
                 rightReserve = pw + 24;
             }
@@ -2127,7 +2096,6 @@ public class CardVaGuiScreen extends Screen {
                 }
                 ctx.text(font, CosmeticManager.buildStyledNamePreview(d), cx, stripY + 8, withAlpha(0xFFFFFFFF, (int) (255 * alphaMul)), true);
                 ctx.disableScissor();
-                ctx.enableScissor(contentX - 3, contentY, contentX + contentW + 4, contentY + contentH);
             }
 
             // Live stats & sync line
@@ -2239,15 +2207,15 @@ public class CardVaGuiScreen extends Screen {
         }
 
         boolean handleKey(int key, boolean ctrl, Minecraft mc) {
-            if (ctrl && key == GLFW.GLFW_KEY_V && mc != null) {
+            if (ctrl && key == InputConstants.KEY_V && mc != null) {
                 insertText(mc.keyboardHandler.getClipboard());
                 return true;
             }
-            if (ctrl && key == GLFW.GLFW_KEY_C && mc != null) {
+            if (ctrl && key == InputConstants.KEY_C && mc != null) {
                 mc.keyboardHandler.setClipboard(text);
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_BACKSPACE) {
+            if (key == InputConstants.KEY_BACKSPACE) {
                 if (cursor > 0 && !text.isEmpty()) {
                     text = text.substring(0, cursor - 1) + text.substring(cursor);
                     cursor--;
@@ -2255,18 +2223,18 @@ public class CardVaGuiScreen extends Screen {
                 }
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_DELETE) {
+            if (key == InputConstants.KEY_DELETE) {
                 if (cursor < text.length()) {
                     text = text.substring(0, cursor) + text.substring(cursor + 1);
                     if (liveUpdate) commit();
                 }
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_LEFT) { cursor = Math.max(0, cursor - 1); return true; }
-            if (key == GLFW.GLFW_KEY_RIGHT) { cursor = Math.min(text.length(), cursor + 1); return true; }
-            if (key == GLFW.GLFW_KEY_HOME) { cursor = 0; return true; }
-            if (key == GLFW.GLFW_KEY_END) { cursor = text.length(); return true; }
-            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { commit(); return true; }
+            if (key == InputConstants.KEY_LEFT) { cursor = Math.max(0, cursor - 1); return true; }
+            if (key == InputConstants.KEY_RIGHT) { cursor = Math.min(text.length(), cursor + 1); return true; }
+            if (key == InputConstants.KEY_HOME) { cursor = 0; return true; }
+            if (key == InputConstants.KEY_END) { cursor = text.length(); return true; }
+            if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) { commit(); return true; }
             return false;
         }
 
@@ -2509,7 +2477,7 @@ public class CardVaGuiScreen extends Screen {
         static final int FILES_PER_PAGE = 5;
 
         SoundBuilderCard(String cat) {
-            super(cat, "Add Custom Sound Alert", "Match plain chat text (no colour codes) with .wav, .mp3, or .ogg from config/liveva_sounds");
+            super(cat, "Add Custom Sound Alert", "Match plain chat text (no colour codes) with .wav or .ogg from config/liveva_sounds");
             this.triggerBox = new TextBoxState("Trigger text (no colour)", 80, true,
                     () -> soundTriggerInput, v -> soundTriggerInput = v);
             this.prefixBox = new TextBoxState("Prefix (before text)", 48, true,
@@ -2530,7 +2498,7 @@ public class CardVaGuiScreen extends Screen {
 
         @Override
         int getHeight(int w) {
-            return (needsPrefix() || needsSuffix()) ? 196 : 162;
+            return (needsPrefix() || needsSuffix()) ? 210 : 186;
         }
 
         @Override
@@ -2684,7 +2652,7 @@ public class CardVaGuiScreen extends Screen {
             soundFilePage = Math.max(0, Math.min(totalPages - 1, soundFilePage));
 
             if (totalFiles == 0) {
-                drawUiText(ctx, "No .wav/.mp3/.ogg", rightX + 8, listTop + 14, withAlpha(pMuted, (int) (220 * alphaMul)), false, false);
+                drawUiText(ctx, "No .wav/.ogg files", rightX + 8, listTop + 14, withAlpha(pMuted, (int) (220 * alphaMul)), false, false);
                 drawUiText(ctx, "config/liveva_sounds", rightX + 8, listTop + 28, withAlpha(pDisabled, (int) (210 * alphaMul)), false, false);
             } else {
                 int startIdx = soundFilePage * FILES_PER_PAGE;

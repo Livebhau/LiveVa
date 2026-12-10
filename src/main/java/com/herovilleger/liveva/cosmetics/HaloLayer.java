@@ -56,7 +56,8 @@ public class HaloLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
 
         poseStack.pushPose();
         poseStack.translate(0f, -baseY - (bob * 2f), 0f);
-        collector.submitModel(
+        com.herovilleger.liveva.VersionCompat.submitModel(
+                collector,
                 haloModel,
                 state,
                 poseStack,
@@ -64,9 +65,7 @@ public class HaloLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
                 LightCoordsUtil.FULL_BRIGHT,
                 OverlayTexture.NO_OVERLAY,
                 data.haloColor,
-                null,
-                0,
-                null
+                0
         );
         poseStack.popPose();
     }
