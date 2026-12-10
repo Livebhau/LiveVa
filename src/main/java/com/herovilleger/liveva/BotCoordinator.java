@@ -441,10 +441,11 @@ public class BotCoordinator {
     }
 
     /**
-     * Computes staggered backoff delay in milliseconds:
+     * Computes fast, collision-safe staggered backoff delay in milliseconds:
      * - Self-sent command -> 0ms (Self-First Rule).
-     * - Known active peers in (scope + cmdType) -> Rotated Leader (200ms / 2600ms / 5000ms / skip).
-     * - First command (unknown peers) -> Wide deterministic hash bucket (450ms .. 5000ms, 650ms gap).
+     * - Known active peers in (scope + cmdType) -> Rotated Leader (40ms / 950-1400ms / 1850-2500ms / skip).
+     * - Solo in public lobby (no other LiveVA user in Tab List) -> 40ms (near-instant).
+     * - Unknown multi-user fallback -> Compact 4-slot deterministic stagger (60ms .. 1060ms, 320ms gap).
      * Returns -1L if this client should skip scheduling entirely.
      */
     public static long computeDelayMs(Minecraft client, String channelType, String scopeId, String sender, String cmdType, String cmdKey) {
@@ -458,6 +459,10 @@ public class BotCoordinator {
             return 0L;
         }
 
+        boolean isInstantLocalCmd = "welcome".equalsIgnoreCase(cmdType)
+                || "death".equalsIgnoreCase(cmdType)
+                || "math".equalsIgnoreCase(cmdType);
+
         // 2. Rotated Leader among active peers for this specific (scope + cmdType)
         List<String> roster = getValidPeersForBucket(client, channelType, scopeId + ":" + sanitizeSegment(cmdType), myLower);
         if (roster.size() >= 2) {
@@ -466,17 +471,23 @@ public class BotCoordinator {
             int myIdx = roster.indexOf(myLower);
             if (myIdx >= 0) {
                 int rank = (myIdx - start + n) % n;
-                if (rank == 0) return 200L;   // Elected Leader
-                if (rank == 1) return 2600L;  // Backup #1 (2.4s safety window against chat latency)
-                if (rank == 2) return 5000L;  // Backup #2
-                return -1L;                   // 4th+ clients skip scheduling completely
+                if (rank == 0) return 40L;                                  // Elected Leader (instant feel)
+                if (rank == 1) return isInstantLocalCmd ? 950L : 1400L;     // Backup #1 (fast failover)
+                if (rank == 2) return isInstantLocalCmd ? 1850L : 2500L;    // Backup #2
+                return -1L;                                                 // 4th+ clients skip scheduling completely
             }
         }
 
-        // 3. Unknown peer fallback: wide deterministic bucket (650ms gap exceeds typical RTT)
-        int slot = ((myLower + "|" + cmdKey).hashCode() & 0x7fffffff) % 8;
-        int jitter = ThreadLocalRandom.current().nextInt(120);
-        return 450L + (slot * 650L) + jitter;
+        // 3. Fast solo path: if no other LiveVA peer is in this public lobby, reply immediately
+        if ("public".equals(channelType) && !com.herovilleger.liveva.cosmetics.CosmeticManager.hasOtherLiveVaUserInTab(client)) {
+            return 40L;
+        }
+
+        // 4. Compact unknown-peer stagger: 4 deterministic slots (60ms, 380ms, 700ms, 1020ms + 0..35ms jitter)
+        // Fast (~0.06s - 1.05s) while 320ms gap + chat sniffer prevents duplicate spam.
+        int slot = ((myLower + "|" + cmdKey).hashCode() & 0x7fffffff) % 4;
+        int jitter = ThreadLocalRandom.current().nextInt(35);
+        return 60L + (slot * 320L) + jitter;
     }
 
     private static List<String> getValidPeersForBucket(Minecraft client, String channelType, String bucket, String myLower) {

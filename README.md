@@ -94,18 +94,8 @@ Type **`/va help`** or **`/va cosmetics help`** in-game for the full formatted l
 2. **Mod Loader:** [Fabric Loader](https://fabricmc.net/) (`0.19.5+`)
 3. **Dependencies:** [Fabric API](https://modrinth.com/mod/fabric-api) (`0.161.0+26.2`)
 4. **Java:** Java 25
-5. Download the latest `liveva-26.0.4.jar` (or build from source below).
+5. Download the latest `liveva-26.0.4.jar`.
 6. Drop the `.jar` file into your `.minecraft/mods` folder and launch the game!
 
 ---
-
-## 🛠️ Building From Source
-
-```bash
-./gradlew build -x test
-```
-
-The compiled JAR will be output to `build/libs/liveva-26.0.4.jar`.
-
----
-*Built for the Hypixel Skyblock Community.*
+*Created By: LiveBhai For the Hypixel Skyblock Community.*

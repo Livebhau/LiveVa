@@ -82,7 +82,7 @@ import java.util.zip.GZIPInputStream;
 
 public class LiveModClient implements ClientModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger("LiveVA");
-    private static final ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(6, r -> {
+    private static final ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(10, r -> {
         Thread t = new Thread(r, "LiveVA-Scheduler");
         t.setDaemon(true);
         return t;

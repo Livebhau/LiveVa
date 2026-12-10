@@ -371,6 +371,21 @@ public class CosmeticManager {
         return false;
     }
 
+    /**
+     * Fast O(N) in-memory check: returns true if another known LiveVA user is currently in our Tab List.
+     */
+    public static boolean hasOtherLiveVaUserInTab(Minecraft mc) {
+        if (mc == null || mc.getConnection() == null || REMOTE_REGISTRY.isEmpty()) return false;
+        UUID myUuid = mc.player != null ? mc.player.getUUID() : null;
+        for (PlayerInfo info : mc.getConnection().getOnlinePlayers()) {
+            GameProfile gp = info.getProfile();
+            if (gp == null || gp.id() == null) continue;
+            if (myUuid != null && myUuid.equals(gp.id())) continue;
+            if (REMOTE_REGISTRY.containsKey(gp.id())) return true;
+        }
+        return false;
+    }
+
     public static int parseColorInput(String raw) {
         if (raw == null) return -1;
         String lower = raw.trim().toLowerCase(Locale.ROOT);
