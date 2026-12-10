@@ -714,6 +714,8 @@ public class LiveModClient implements ClientModInitializer {
                                         if (mc.player != null) {
                                             mc.player.sendSystemMessage(Component.literal("§d§lLiveVA Cosmetics Help:\n" +
                                                     "§e/va cosmetics text <&bName|off> §7- Self-only alias (only you see it)\n" +
+                                                    "§e/va nick <player> <&bAlias|off> §7- Client-only alias for ANY player\n" +
+                                                    "§e/va nick list §7| §eremove <player> §7| §eclear\n" +
                                                     "§e/va cosmetics namecolor <preset|anim:#HEX1:#HEX2|#HEX|off>\n" +
                                                     "§e/va cosmetics anim [on|off] §7- Toggle flowing gradient animation\n" +
                                                     "§e/va cosmetics bold [on|off] §7| §eitalic [on|off]\n" +
@@ -986,6 +988,106 @@ public class LiveModClient implements ClientModInitializer {
                                                         "§a[LiveVA] Hide All Hypixel Ranks: §f" + (CosmeticManager.hideAllHypixelRanks ? "ON" : "OFF")));
                                                 return 1;
                                             }))))
+                    .then(ClientCommands.literal("nick")
+                            .executes(context -> {
+                                Minecraft mc = Minecraft.getInstance();
+                                if (mc.player != null) {
+                                    mc.player.sendSystemMessage(Component.literal("§d§lLiveVA Local Player Nicknames §8(Only visible to you)\n" +
+                                            "§e/va nick <player> <&bCustomName|off> §7- Rename any player locally\n" +
+                                            "§e/va nick remove <player> §7- Reset one player's name\n" +
+                                            "§e/va nick list §7- View active local nicks (§b" + CosmeticManager.getLocalNickCount() + "§7)\n" +
+                                            "§e/va nick clear §7- Clear all local player nicks"));
+                                }
+                                return 1;
+                            })
+                            .then(ClientCommands.literal("list")
+                                    .executes(context -> {
+                                        Minecraft mc = Minecraft.getInstance();
+                                        if (mc.player != null) {
+                                            Map<String, String> nicks = CosmeticManager.getLocalNicksSnapshot();
+                                            if (nicks.isEmpty()) {
+                                                mc.player.sendSystemMessage(Component.literal("§7[LiveVA] No local player nicknames set. Use §e/va nick <player> <&bAlias>"));
+                                            } else {
+                                                mc.player.sendSystemMessage(Component.literal("§d§lLiveVA Local Nicknames (" + nicks.size() + ") §8(Only you see these):"));
+                                                for (Map.Entry<String, String> e : nicks.entrySet()) {
+                                                    String rawIgn = e.getKey();
+                                                    String safeIgn = rawIgn.length() > 1 ? rawIgn.charAt(0) + "\u200B" + rawIgn.substring(1) : rawIgn;
+                                                    mc.player.sendSystemMessage(Component.literal("§8• §f" + safeIgn + " §7➔ ")
+                                                            .append(CosmeticManager.buildLocalNickPreview(e.getValue())));
+                                                }
+                                            }
+                                        }
+                                        return 1;
+                                    }))
+                            .then(ClientCommands.literal("clear")
+                                    .executes(context -> {
+                                        int cleared = CosmeticManager.clearLocalNicks();
+                                        Minecraft mc = Minecraft.getInstance();
+                                        if (mc.player != null) {
+                                            mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Cleared §e" + cleared + " §alocal player nickname(s)."));
+                                        }
+                                        return 1;
+                                    }))
+                            .then(ClientCommands.literal("remove")
+                                    .then(ClientCommands.argument("player", StringArgumentType.word())
+                                            .suggests((context, builder) -> {
+                                                String rem = builder.getRemaining().toLowerCase(Locale.ROOT);
+                                                for (String ign : CosmeticManager.getLocalNicksSnapshot().keySet()) {
+                                                    if (ign.toLowerCase(Locale.ROOT).startsWith(rem)) {
+                                                        builder.suggest(ign);
+                                                    }
+                                                }
+                                                return builder.buildFuture();
+                                            })
+                                            .executes(context -> {
+                                                String target = StringArgumentType.getString(context, "player").trim();
+                                                boolean removed = CosmeticManager.removeLocalNick(target);
+                                                Minecraft mc = Minecraft.getInstance();
+                                                if (mc.player != null) {
+                                                    mc.player.sendSystemMessage(Component.literal(removed
+                                                            ? "§a[LiveVA] Removed local nickname for §e" + target + "§a."
+                                                            : "§7[LiveVA] No local nickname found for §e" + target + "§7."));
+                                                }
+                                                return 1;
+                                            })))
+                            .then(ClientCommands.argument("player", StringArgumentType.word())
+                                    .suggests((context, builder) -> {
+                                        String rem = builder.getRemaining().toLowerCase(Locale.ROOT);
+                                        Set<String> candidates = new LinkedHashSet<>();
+                                        Minecraft mc = Minecraft.getInstance();
+                                        if (mc != null && mc.getConnection() != null) {
+                                            for (net.minecraft.client.multiplayer.PlayerInfo pi : mc.getConnection().getOnlinePlayers()) {
+                                                if (pi != null && pi.getProfile() != null && pi.getProfile().name() != null) {
+                                                    candidates.add(pi.getProfile().name());
+                                                }
+                                            }
+                                        }
+                                        candidates.addAll(CosmeticManager.getLocalNicksSnapshot().keySet());
+                                        candidates.addAll(getSuggestedFriends());
+                                        for (String name : candidates) {
+                                            if (name != null && !name.isEmpty() && name.toLowerCase(Locale.ROOT).startsWith(rem)) {
+                                                builder.suggest(name);
+                                            }
+                                        }
+                                        return builder.buildFuture();
+                                    })
+                                    .then(ClientCommands.argument("alias", StringArgumentType.greedyString())
+                                            .executes(context -> {
+                                                String target = StringArgumentType.getString(context, "player").trim();
+                                                String alias = StringArgumentType.getString(context, "alias").trim();
+                                                boolean applied = CosmeticManager.setLocalNick(target, alias);
+                                                Minecraft mc = Minecraft.getInstance();
+                                                if (mc.player != null) {
+                                                    String safeIgn = target.length() > 1 ? target.charAt(0) + "\u200B" + target.substring(1) : target;
+                                                    if (applied) {
+                                                        mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + safeIgn + " §7➔ ")
+                                                                .append(CosmeticManager.buildLocalNickPreview(alias)));
+                                                    } else {
+                                                        mc.player.sendSystemMessage(Component.literal("§a[LiveVA] Removed local nickname for §e" + target + "§a."));
+                                                    }
+                                                }
+                                                return 1;
+                                            }))))
                     .then(ClientCommands.literal("help")
                             .executes(context -> {
                                 Minecraft client = Minecraft.getInstance();
@@ -1005,6 +1107,8 @@ public class LiveModClient implements ClientModInitializer {
                                             "§e/va card §7- Open LiveVA Card GUI (8 Themes & 5 Fonts)\n" +
                                             "§e/va cosmetics help §7- Full cosmetics commands list\n" +
                                             "§e/va cosmetics text <&bName|off> §7(self-only) | §enamecolor <anim:#HEX|off>\n" +
+                                            "§e/va nick <player> <&bAlias|off> §7- Local-only nick for any player\n" +
+                                            "§e/va nick list|remove|clear §7- Manage local player nicks\n" +
                                             "§e/va cosmetics anim|bold|italic|hiderank|hideallranks [on|off]\n" +
                                             "§e/va cosmetics badge|halo|wings|size|reload|logs\n" +
                                             "§e/va info §7- View custom msgs"));

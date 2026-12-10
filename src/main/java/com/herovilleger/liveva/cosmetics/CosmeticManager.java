@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -29,6 +30,7 @@ public class CosmeticManager {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path LOCAL_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_cosmetics.json");
+    private static final Path LOCAL_NICKS_FILE = FabricLoader.getInstance().getConfigDir().resolve("liveva_local_nicks.json");
 
     public static final RenderStateDataKey<GameProfile> GAME_PROFILE_KEY =
             RenderStateDataKey.create(() -> "liveva:game_profile");
@@ -62,6 +64,8 @@ public class CosmeticManager {
     public static volatile CosmeticData selfCosmetics = new CosmeticData();
     public static volatile String lastSyncStatus = "Local";
     private static final Map<UUID, CosmeticData> REMOTE_REGISTRY = new ConcurrentHashMap<>();
+    // Strictly client-side nicknames for ANY player (real IGN -> custom alias); never uploaded or shared
+    private static final Map<String, String> LOCAL_NICKS = new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
     private static volatile long lastServerVersion = -1L;
     private static volatile boolean initialized = false;
 
@@ -167,7 +171,126 @@ public class CosmeticManager {
         if (selfCosmetics.ign != null && !selfCosmetics.ign.isEmpty()) {
             byIgn.put(selfCosmetics.ign, selfCosmetics);
         }
+        // Apply client-side local nicknames for any player (strictly visible only to this client)
+        for (Map.Entry<String, String> entry : LOCAL_NICKS.entrySet()) {
+            String realIgn = entry.getKey();
+            String alias = entry.getValue();
+            if (realIgn == null || realIgn.isEmpty() || alias == null || alias.isEmpty()) continue;
+            CosmeticData existing = byIgn.get(realIgn);
+            if (existing != null) {
+                CosmeticData merged = existing.copy();
+                merged.customName = alias;
+                byIgn.put(realIgn, merged);
+            } else {
+                CosmeticData localOnly = new CosmeticData();
+                localOnly.ign = realIgn;
+                localOnly.customName = alias;
+                byIgn.put(realIgn, localOnly);
+            }
+        }
         TextReplacer.rebuild(byIgn.values());
+    }
+
+    public static String sanitizeLocalNick(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace('§', '&').replaceAll("[\\r\\n\\t]", "").trim();
+        if (cleaned.length() > 48) {
+            cleaned = cleaned.substring(0, 48);
+        }
+        return cleaned;
+    }
+
+    /**
+     * Sets or removes a strictly client-side nickname for any player IGN.
+     * Returns true if set, false if removed/invalid.
+     */
+    public static boolean setLocalNick(String targetIgn, String rawAlias) {
+        if (targetIgn == null) return false;
+        String cleanIgn = targetIgn.replaceAll("[\\r\\n\\t\\s]", "").trim();
+        if (cleanIgn.isEmpty() || cleanIgn.length() > 32) return false;
+        String cleanAlias = sanitizeLocalNick(rawAlias);
+        if (cleanAlias.isEmpty()
+                || "off".equalsIgnoreCase(cleanAlias)
+                || "clear".equalsIgnoreCase(cleanAlias)
+                || "reset".equalsIgnoreCase(cleanAlias)
+                || "remove".equalsIgnoreCase(cleanAlias)) {
+            LOCAL_NICKS.remove(cleanIgn);
+            saveLocalNicksAsync();
+            rebuildTextReplacer();
+            return false;
+        }
+        LOCAL_NICKS.remove(cleanIgn);
+        LOCAL_NICKS.put(cleanIgn, cleanAlias);
+        saveLocalNicksAsync();
+        rebuildTextReplacer();
+        return true;
+    }
+
+    public static boolean removeLocalNick(String targetIgn) {
+        if (targetIgn == null || targetIgn.trim().isEmpty()) return false;
+        String removed = LOCAL_NICKS.remove(targetIgn.trim());
+        if (removed != null) {
+            saveLocalNicksAsync();
+            rebuildTextReplacer();
+            return true;
+        }
+        return false;
+    }
+
+    public static int clearLocalNicks() {
+        int count = LOCAL_NICKS.size();
+        if (count > 0) {
+            LOCAL_NICKS.clear();
+            saveLocalNicksAsync();
+            rebuildTextReplacer();
+        }
+        return count;
+    }
+
+    public static Map<String, String> getLocalNicksSnapshot() {
+        Map<String, String> copy = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        copy.putAll(LOCAL_NICKS);
+        return Collections.unmodifiableMap(copy);
+    }
+
+    public static int getLocalNickCount() {
+        return LOCAL_NICKS.size();
+    }
+
+    public static Component buildLocalNickPreview(String customAlias) {
+        String clean = sanitizeLocalNick(customAlias);
+        if (clean.isEmpty()) return Component.literal("None");
+        return TextReplacer.buildNameComponent(clean, "", false, false);
+    }
+
+    private static void saveLocalNicksAsync() {
+        Map<String, String> snapshot = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        snapshot.putAll(LOCAL_NICKS);
+        CompletableFuture.runAsync(() -> {
+            try {
+                Files.writeString(LOCAL_NICKS_FILE, GSON.toJson(snapshot), StandardCharsets.UTF_8);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private static void loadLocalNicks() {
+        try {
+            if (Files.exists(LOCAL_NICKS_FILE)) {
+                String json = Files.readString(LOCAL_NICKS_FILE, StandardCharsets.UTF_8);
+                JsonElement el = JsonParser.parseString(json);
+                if (el != null && el.isJsonObject()) {
+                    LOCAL_NICKS.clear();
+                    for (Map.Entry<String, JsonElement> e : el.getAsJsonObject().entrySet()) {
+                        if (e.getKey() == null || e.getValue() == null || !e.getValue().isJsonPrimitive()) continue;
+                        String ign = e.getKey().replaceAll("[\\r\\n\\t\\s]", "").trim();
+                        String alias = sanitizeLocalNick(e.getValue().getAsString());
+                        if (!ign.isEmpty() && ign.length() <= 32 && !alias.isEmpty()) {
+                            LOCAL_NICKS.put(ign, alias);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     public static void saveLocalOnly() {
@@ -212,6 +335,7 @@ public class CosmeticManager {
                 }
             }
         } catch (Exception ignored) {}
+        loadLocalNicks();
         rebuildTextReplacer();
     }
 

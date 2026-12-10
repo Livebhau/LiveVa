@@ -128,6 +128,8 @@ public class CardVaGuiScreen extends Screen {
 
     // Dirty flags
     private boolean configDirty = false;
+    private String nickTargetInput = "";
+    private String nickAliasInput = "";
     private boolean cosmeticsDirty = false;
 
     // Items & Active Overlays
@@ -469,6 +471,62 @@ public class CardVaGuiScreen extends Screen {
                 "&b&lLive&6&lBhai", 48, true,
                 () -> d.customName, val -> { d.customName = val; markCosmeticDirty(); })
                 .withReset(() -> { d.customName = ""; markCosmeticDirty(); }));
+
+        GroupCard localNickGroup = new GroupCard("Cosmetics", "Local Player Nicknames",
+                "Rename ANY player locally (only visible to you) — or use /va nick <IGN> <Alias>");
+        localNickGroup.addChild(new TextCard("Cosmetics", "Target Player IGN", "Real Minecraft username of the player you want to rename",
+                "PlayerIGN", 32, false,
+                () -> nickTargetInput, val -> nickTargetInput = val)
+                .withReset(() -> nickTargetInput = ""));
+        localNickGroup.addChild(new TextCard("Cosmetics", "Local Custom Alias (& codes)", "Supports & color codes; leave empty or type 'off' to remove",
+                "&b&lFriend", 48, true,
+                () -> nickAliasInput, val -> nickAliasInput = val)
+                .withReset(() -> nickAliasInput = ""));
+        localNickGroup.addChild(new ButtonCard("Cosmetics", "Apply / Remove Local Nick",
+                "Saves locally to liveva_local_nicks.json (never sent to other players)", "APPLY", () -> {
+            String target = nickTargetInput != null ? nickTargetInput.trim() : "";
+            if (target.isEmpty()) {
+                if (minecraft != null && minecraft.player != null) {
+                    minecraft.player.sendSystemMessage(Component.literal("§c[LiveVA] Enter a Target Player IGN first."));
+                }
+                return;
+            }
+            boolean applied = CosmeticManager.setLocalNick(target, nickAliasInput);
+            if (minecraft != null && minecraft.player != null) {
+                String safeIgn = target.length() > 1 ? target.charAt(0) + "\u200B" + target.substring(1) : target;
+                if (applied) {
+                    minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Local nick set (only visible to you): §f" + safeIgn + " §7➔ ")
+                            .append(CosmeticManager.buildLocalNickPreview(nickAliasInput)));
+                } else {
+                    minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Removed local nickname for §e" + target + "§a."));
+                }
+            }
+        }));
+        localNickGroup.addChild(new ButtonCard("Cosmetics", "List Active Local Nicks",
+                "Prints all client-side player nicknames into chat", "LIST", () -> {
+            if (minecraft != null && minecraft.player != null) {
+                Map<String, String> nicks = CosmeticManager.getLocalNicksSnapshot();
+                if (nicks.isEmpty()) {
+                    minecraft.player.sendSystemMessage(Component.literal("§7[LiveVA] No local player nicknames set."));
+                } else {
+                    minecraft.player.sendSystemMessage(Component.literal("§d§lLiveVA Local Nicknames (" + nicks.size() + "):"));
+                    for (Map.Entry<String, String> e : nicks.entrySet()) {
+                        String rawIgn = e.getKey();
+                        String safeIgn = rawIgn.length() > 1 ? rawIgn.charAt(0) + "\u200B" + rawIgn.substring(1) : rawIgn;
+                        minecraft.player.sendSystemMessage(Component.literal("§8• §f" + safeIgn + " §7➔ ")
+                                .append(CosmeticManager.buildLocalNickPreview(e.getValue())));
+                    }
+                }
+            }
+        }));
+        localNickGroup.addChild(new ButtonCard("Cosmetics", "Clear All Local Nicks",
+                "Removes every client-side player nickname", "CLEAR", () -> {
+            int cleared = CosmeticManager.clearLocalNicks();
+            if (minecraft != null && minecraft.player != null) {
+                minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Cleared §e" + cleared + " §alocal player nickname(s)."));
+            }
+        }));
+        mainItems.add(localNickGroup);
 
         GroupCard styleGroup = new GroupCard("Cosmetics", "Text Style, Rank & Badge", "Bold, Italic, Hypixel rank hiding & Tab/NameTag badge");
         styleGroup.addChild(new ToggleCard("Cosmetics", "Bold Name", "Renders your IGN in Bold across Chat, Tab & NameTag",
