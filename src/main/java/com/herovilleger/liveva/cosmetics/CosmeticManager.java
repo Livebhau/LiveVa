@@ -14,8 +14,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Avatar;
 import net.minecraft.world.phys.Vec3;
 
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,7 +57,6 @@ public class CosmeticManager {
     public static boolean renderCustomNames = true;
     public static boolean showOwnNameTag = true;
     public static boolean hideAllHypixelRanks = false;
-    public static boolean notifyChanges = true;
 
     public static volatile CosmeticData selfCosmetics = new CosmeticData();
     public static volatile String lastSyncStatus = "Local";
@@ -219,6 +216,7 @@ public class CosmeticManager {
             rebuildTextReplacer();
             return false;
         }
+        // Preserve latest casing of the key while replacing any existing case-insensitive entry
         LOCAL_NICKS.remove(cleanIgn);
         LOCAL_NICKS.put(cleanIgn, cleanAlias);
         saveLocalNicksAsync();
@@ -312,16 +310,20 @@ public class CosmeticManager {
         selfCosmetics.clampSafe();
         selfCosmetics.updatedAt = System.currentTimeMillis();
         rebuildTextReplacer();
-        lastSyncStatus = "Saving...";
+        lastSyncStatus = "Syncing...";
 
         return CompletableFuture.supplyAsync(() -> {
             try {
                 Files.writeString(LOCAL_FILE, GSON.toJson(selfCosmetics), StandardCharsets.UTF_8);
-                lastSyncStatus = "Saved Local";
-                return true;
             } catch (Exception ignored) {}
-            lastSyncStatus = "Local";
-            return false;
+
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                selfCosmetics.ign = mc.player.getName().getString();
+                rebuildTextReplacer();
+            }
+            lastSyncStatus = "Saved Local";
+            return true;
         });
     }
 
@@ -340,7 +342,6 @@ public class CosmeticManager {
     }
 
     public static CompletableFuture<Integer> fetchAllAsync(boolean forceFull) {
-        // Remote cosmetics backend endpoints are omitted in the public source release.
         return CompletableFuture.completedFuture(0);
     }
 
@@ -348,7 +349,7 @@ public class CosmeticManager {
         if (mc != null) {
             mc.execute(() -> {
                 if (mc.player != null) {
-                    mc.player.sendSystemMessage(Component.literal("§7[LiveVA] Remote cosmetic sync backend is disabled in this public source build."));
+                    mc.player.sendSystemMessage(Component.literal("§7[LiveVA] Local-only cosmetics mode active."));
                 }
             });
         }

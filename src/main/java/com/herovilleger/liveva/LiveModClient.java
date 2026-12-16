@@ -8,9 +8,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -62,10 +59,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -86,6 +79,21 @@ public class LiveModClient implements ClientModInitializer {
         t.setDaemon(true);
         return t;
     });
+
+    // Emergency fallback cache TTL for local profile lookups
+    private static final long FALLBACK_CACHE_TTL_MS = 60_000L;
+    private static final Pattern SCOREBOARD_PURSE_PATTERN = Pattern.compile("(?i)(?:purse|piggy)\\s*:\\s*([0-9,]+(?:\\.[0-9]+)?)([KMB])?");
+    private static final Pattern TAB_BANK_PATTERN = Pattern.compile("(?i)\\bBank:\\s*([0-9,.]+)\\s*([KMB])?(?:\\s*/\\s*([0-9,.]+)\\s*([KMB])?)?");
+    private static final Pattern CHAT_BANK_UPDATE_PATTERN = Pattern.compile("(?i)You have (?:deposited|withdrawn) .+!\\s*You now have ([0-9,.]+)\\s*([KMB])? coins in your account!?");
+    private static volatile double liveSelfCoopBank = -1.0;
+    private static volatile double liveSelfPersonalBank = -1.0;
+    private static volatile boolean liveSelfIsCoop = false;
+    private static volatile long liveSelfBankUpdatedAtMs = 0L;
+    private static final Map<String, CachedPowerEntry> FAST_POWER_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, CachedCurrencyEntry> FAST_CURRENCY_CACHE = new ConcurrentHashMap<>();
+
+    private record CachedPowerEntry(String formattedResponse, long cachedAtMs) {}
+    private record CachedCurrencyEntry(CurrencyResult result, long cachedAtMs) {}
 
     // --- Master Config Variables ---
     public static boolean isAfk = false, autoAccept = true, mathBot = true, mathPublic = false, guildP = true,
@@ -141,6 +149,7 @@ public class LiveModClient implements ClientModInitializer {
 
     private static KeyMapping openMenuKey;
     private static boolean openGuiNextTick = false;
+    private static boolean openHudEditorNextTick = false;
     private static final List<LiveVaAddon> loadedAddons = new ArrayList<>();
 
     public static List<LiveVaAddon> getLoadedAddons() {
@@ -405,22 +414,22 @@ public class LiveModClient implements ClientModInitializer {
             "liveva_sounds");
 
     private static final Pattern P_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*!p\\b",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*!p\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern WHO_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*!who\\b",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*!who\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern MATH_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*!math\\s+(.+)$",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*!math\\s+(.+)$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern POWER_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*[?!]power(?:\\s+([a-zA-Z0-9_]+))?",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*[?!]power(?:\\s+([a-zA-Z0-9_]+))?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern COINS_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*[?!](?:coins|purse|paisa|piasa)(?:\\s+([a-zA-Z0-9_]+))?",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*[?!](?:coins|purse|paisa|piasa)(?:\\s+([a-zA-Z0-9_]+))?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern BANK_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*[?!]bank([cp]|coop|personal)?(?:\\s+([a-zA-Z0-9_]+))?",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*[?!]bank([cp]|coop|personal)?(?:\\s+([a-zA-Z0-9_]+))?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern INVITE_PATTERN = Pattern.compile(
             "(?:\\[[^\\]]+\\]\\s*)*([a-zA-Z0-9_]+)(?:\\s*\\[[^\\]]+\\])*\\s+has invited you to join their party!",
@@ -444,10 +453,10 @@ public class LiveModClient implements ClientModInitializer {
             .compile("^\\s*INSANE DROP!\\s*\\(?([a-zA-Z0-9_ -]+?)\\)?(?:\\s*\\(\\+?([\\d.,]+)%.*?\\))?$",
                     Pattern.CASE_INSENSITIVE);
     private static final Pattern CLASS_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*!class\\b",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*!class\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern MAXCLASS_PATTERN = Pattern.compile(
-            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*!(?:maxclass|rtca)(?:\\s+([a-zA-Z0-9_]+))?",
+            "^(Guild > |Party > |From )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*!(?:maxclass|rtca)(?:\\s+([a-zA-Z0-9_]+))?",
             Pattern.CASE_INSENSITIVE);
 
     private static boolean isWaitingForPartyListForClass = false;
@@ -460,7 +469,7 @@ public class LiveModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         LOGGER.info("=======================================");
-        LOGGER.info("LIVE BHAI KA PREMIUM MOD READY HAI!");
+        LOGGER.info("LIVE BHAI KA PREMIUM MOD READY HAI! (1.21.1)");
         LOGGER.info("=======================================");
 
         try (java.io.InputStream stream = LiveModClient.class.getResourceAsStream("/skyblock_items.txt")) {
@@ -551,7 +560,7 @@ public class LiveModClient implements ClientModInitializer {
             HYPIXEL_CACHE.clear();
         }, 5, 5, TimeUnit.MINUTES);
 
-        // Local HTTP server & remote cloud sync omitted in public source release.
+        // Local API server disabled in public source export.
 
         if (!SOUND_FOLDER.exists())
             SOUND_FOLDER.mkdirs();
@@ -567,11 +576,13 @@ public class LiveModClient implements ClientModInitializer {
         startPriceUpdateTask();
         startCloudSyncTask();
         CosmeticManager.init(SCHEDULER);
+        LiveHudManager.init();
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             BotCoordinator.onClientJoin();
             CosmeticManager.rebuildTextReplacer();
             CosmeticManager.fetchAllAsync(false);
+            ModrinthUpdateChecker.checkOnJoinAsync();
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -593,6 +604,40 @@ public class LiveModClient implements ClientModInitializer {
                                 openGuiNextTick = true;
                                 return 1;
                             }))
+                    .then(ClientCommands.literal("hud")
+                            .executes(context -> {
+                                openHudEditorNextTick = true;
+                                return 1;
+                            }))
+                    .then(ClientCommands.literal("update")
+                            .executes(context -> {
+                                Minecraft mc = Minecraft.getInstance();
+                                if (mc.player != null) {
+                                    mc.player.sendSystemMessage(Component.literal("§b[LiveVA] §7Checking Modrinth for updates..."));
+                                }
+                                ModrinthUpdateChecker.checkManualAsync();
+                                return 1;
+                            }))
+                    .then(ClientCommands.literal("dt")
+                            .executes(context -> {
+                                Minecraft mc = Minecraft.getInstance();
+                                String selfName = mc.player != null ? mc.player.getGameProfile().name() : "Player";
+                                DowntimeManager.addRequest(mc, selfName, "");
+                                return 1;
+                            })
+                            .then(ClientCommands.literal("clear")
+                                    .executes(context -> {
+                                        DowntimeManager.clearRequests(Minecraft.getInstance(), true);
+                                        return 1;
+                                    }))
+                            .then(ClientCommands.argument("reason", StringArgumentType.greedyString())
+                                    .executes(context -> {
+                                        Minecraft mc = Minecraft.getInstance();
+                                        String selfName = mc.player != null ? mc.player.getGameProfile().name() : "Player";
+                                        String reason = StringArgumentType.getString(context, "reason");
+                                        DowntimeManager.addRequest(mc, selfName, reason);
+                                        return 1;
+                                    })))
                     .then(ClientCommands.literal("glow")
                             .executes(context -> {
                                 boolean found = false;
@@ -1450,6 +1495,8 @@ public class LiveModClient implements ClientModInitializer {
             String text = ChatFormatting.stripFormatting(message.getString()).trim();
             addMessageToHistory(text);
             BotCoordinator.onChatReceived(client, text, boomTemplate, welcomeTemplate);
+            trackLiveBankFromChat(client, text);
+            DowntimeManager.onChatMessage(client, text);
 
             if (isWaitingForPartyListForClass && System.currentTimeMillis() - partyListClassRequestTime < 3500) {
                 if (text.contains("--------------------------------------------------")) {
@@ -1852,15 +1899,16 @@ public class LiveModClient implements ClientModInitializer {
                         BotCoordinator.scheduleCoordinated(SCHEDULER, client, channelType, user, "math", mathTarget,
                                 (task, cmdKey) -> {
                                     String prefix = (channel == null) ? "" : channel.toLowerCase();
+                                    String displayExpr = (expr.length() > 35) ? "Result" : expr;
                                     String cmd;
                                     if (prefix.contains("guild"))
-                                        cmd = "gc " + appendAd(user + ", " + expr + " = " + ans);
+                                        cmd = "gc " + appendAd(user + ", " + displayExpr + " = " + ans);
                                     else if (prefix.contains("party"))
-                                        cmd = "pc " + appendAd(user + ", " + expr + " = " + ans);
+                                        cmd = "pc " + appendAd(user + ", " + displayExpr + " = " + ans);
                                     else if (prefix.contains("from"))
-                                        cmd = "msg " + user + " " + appendAd(expr + " = " + ans);
+                                        cmd = "msg " + user + " " + appendAd(displayExpr + " = " + ans);
                                     else if (mathPublic)
-                                        cmd = "ac " + appendAd(user + ", " + expr + " = " + ans);
+                                        cmd = "ac " + appendAd(user + ", " + displayExpr + " = " + ans);
                                     else
                                         return;
                                     BotCoordinator.sendIfUnclaimed(client, task, cmdKey, cmd);
@@ -1911,6 +1959,10 @@ public class LiveModClient implements ClientModInitializer {
             if (openGuiNextTick) {
                 client.gui.setScreen(new CardVaGuiScreen());
                 openGuiNextTick = false;
+            }
+            if (openHudEditorNextTick) {
+                client.gui.setScreen(new HudEditorScreen(null));
+                openHudEditorNextTick = false;
             }
 
             if (tickDelay > 0) {
@@ -2164,7 +2216,7 @@ public class LiveModClient implements ClientModInitializer {
                         tabData.add("scoreboard", scoreboardData);
                         root.add("tab", tabData);
 
-                        // Remote cloud upload omitted in public source release.
+                        // Remote cloud upload disabled in public source export.
                     } catch (Exception e) {
                         LOGGER.error("Error building Cloud Sync JSON", e);
                     }
@@ -2268,7 +2320,7 @@ public class LiveModClient implements ClientModInitializer {
     }
 
     private static void fetchCoflnetKeyIfNeeded() {
-        // Remote API key fetch omitted in public source release.
+        // External API key fetch omitted in public source export.
     }
 
     private static volatile long lastPriceFetchTime = 0;
@@ -2327,8 +2379,46 @@ public class LiveModClient implements ClientModInitializer {
     }
 
     public static synchronized void fetchPricesFromApis() {
-        // External price API calls omitted in public source release; uses local liveva_prices.txt cache.
-        loadPricesFromDisk();
+        long now = System.currentTimeMillis();
+        if (lastPriceFetchTime > 0 && (now - lastPriceFetchTime < 10_000L) && !livePrices.isEmpty()) {
+            return;
+        }
+
+        LOGGER.info("[LiveVA] Fetching Live Prices (Bazaar sellPrice + HySky LowestBINs)...");
+        Map<String, Long> freshPrices = new HashMap<>();
+
+        // External price API calls omitted in public source export (uses local cached prices).
+
+        // 3. Map display names from API_ITEM_IDS
+        for (Map.Entry<String, String> entry : API_ITEM_IDS.entrySet()) {
+            String displayName = entry.getKey();
+            String internalId = entry.getValue();
+            if (freshPrices.containsKey(internalId)) {
+                freshPrices.put(displayName, freshPrices.get(internalId));
+            }
+        }
+
+        if (!freshPrices.isEmpty()) {
+            livePrices.putAll(freshPrices);
+            lastPriceFetchTime = System.currentTimeMillis();
+
+            // Stream write to liveva_prices.txt without intermediate ArrayList memory
+            // allocations
+            try (java.io.BufferedWriter writer = Files.newBufferedWriter(PRICES_FILE, StandardCharsets.UTF_8)) {
+                writer.write("# LiveVA Price Cache - Updated at " + new java.util.Date().toString()
+                        + " (Bazaar sellPrice + HySky LowestBINs)");
+                writer.newLine();
+                for (Map.Entry<String, Long> entry : freshPrices.entrySet()) {
+                    writer.write(entry.getKey());
+                    writer.write('=');
+                    writer.write(Long.toString(entry.getValue()));
+                    writer.newLine();
+                }
+                LOGGER.info("[LiveVA] Successfully saved " + freshPrices.size() + " items to " + PRICES_FILE);
+            } catch (Exception e) {
+                LOGGER.error("[LiveVA] Failed to save prices file", e);
+            }
+        }
     }
 
     private static String formatPriceNum(long amount) {
@@ -2432,6 +2522,10 @@ public class LiveModClient implements ClientModInitializer {
                         client.getConnection().sendCommand("gc " + appendAd(flexMsg));
                     client.gui.hud.setSubtitle(Component.literal("§6Found " + itemName + "!"));
                     client.gui.hud.setTitle(Component.literal("§d§l" + dropType));
+                    LiveHudManager.triggerRngHud(
+                            "§d§l" + dropType,
+                            "§6Found " + itemName + "!",
+                            mfStr.isEmpty() ? "" : "§b" + mfStr.trim());
                 }
             });
         }, 500, TimeUnit.MILLISECONDS);
@@ -3025,6 +3119,10 @@ public class LiveModClient implements ClientModInitializer {
                             .literal("§b" + String.join("§7, §b", foundRngItems) + " §8(§a" + profitStr + "§8)"));
                     client.gui.hud.setTimes(10, 50, 20);
                     client.player.playSound(net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP, 1.0f, 1.2f);
+                    LiveHudManager.triggerRngHud(
+                            "§6§l★ RNG DROP! ★ §7[" + chestTitle + " Chest]",
+                            "§b" + String.join("§7, §b", foundRngItems),
+                            "§7Profit: " + profitStr);
                 } catch (Throwable ignored) {
                 }
             } else {
@@ -3187,6 +3285,7 @@ public class LiveModClient implements ClientModInitializer {
             }
         } catch (Throwable ignored) {}
 
+        // Migrate legacy liveva_sounds.txt if rules JSON does not exist yet
         if (!loadedRulesJson) {
             try {
                 if (Files.exists(SOUNDS_FILE)) {
@@ -3400,8 +3499,17 @@ public class LiveModClient implements ClientModInitializer {
                             case "hideAllHypixelRanks":
                                 CosmeticManager.hideAllHypixelRanks = Boolean.parseBoolean(value);
                                 break;
-                            case "notifyChanges":
-                                CosmeticManager.notifyChanges = Boolean.parseBoolean(value);
+                            case "dtAlertEnabled":
+                                DowntimeManager.dtAlertEnabled = Boolean.parseBoolean(value);
+                                break;
+                            case "dtPartyRemind":
+                                DowntimeManager.dtPartyRemind = Boolean.parseBoolean(value);
+                                break;
+                            case "dtPlaySound":
+                                DowntimeManager.dtPlaySound = Boolean.parseBoolean(value);
+                                break;
+                            case "checkUpdatesEnabled":
+                                ModrinthUpdateChecker.checkUpdatesEnabled = Boolean.parseBoolean(value);
                                 break;
                             case "customSoundMasterVolume":
                                 try {
@@ -3457,7 +3565,10 @@ public class LiveModClient implements ClientModInitializer {
                     "renderCustomNames=" + CosmeticManager.renderCustomNames,
                     "showOwnNameTag=" + CosmeticManager.showOwnNameTag,
                     "hideAllHypixelRanks=" + CosmeticManager.hideAllHypixelRanks,
-                    "notifyChanges=" + CosmeticManager.notifyChanges);
+                    "dtAlertEnabled=" + DowntimeManager.dtAlertEnabled,
+                    "dtPartyRemind=" + DowntimeManager.dtPartyRemind,
+                    "dtPlaySound=" + DowntimeManager.dtPlaySound,
+                    "checkUpdatesEnabled=" + ModrinthUpdateChecker.checkUpdatesEnabled);
             Files.write(CONFIG_FILE, lines);
         } catch (Exception e) {
             LOGGER.error("Failed to save config", e);
@@ -3624,19 +3735,147 @@ public class LiveModClient implements ClientModInitializer {
         return friends;
     }
 
+    private static String expandMathSuffixes(String expr) {
+        // Supports SkyBlock suffixes: k (1e3), m (1e6), b (1e9), t (1e12), s (64 stack)
+        Matcher m = Pattern.compile("(?i)(?<![a-zA-Z])([0-9]+(?:\\.[0-9]+)?)([kmbts])(?![a-zA-Z])").matcher(expr);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String num = m.group(1);
+            String mult = switch (m.group(2).toLowerCase(Locale.ROOT)) {
+                case "k" -> "1000";
+                case "m" -> "1000000";
+                case "b" -> "1000000000";
+                case "t" -> "1000000000000";
+                case "s" -> "64";
+                default -> "1";
+            };
+            m.appendReplacement(sb, "(" + num + "*" + mult + ")");
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String preprocessMathExpr(String raw) {
+        String s = raw.replace("**", "^")
+                .replace("\u00D7", "*")
+                .replace("\u00F7", "/")
+                .replace('[', '(').replace(']', ')')
+                .replace('{', '(').replace('}', ')')
+                .replace(",", "")
+                .trim();
+
+        // 1. Expand SkyBlock suffixes (k, m, b, t, s)
+        s = expandMathSuffixes(s);
+
+        // 2. Percentage helpers:
+        //    "15% of 200" -> "((15)*0.01*(200))"
+        s = s.replaceAll("(?i)([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*of\\s*(\\([^)]+\\)|[0-9]+(?:\\.[0-9]+)?)", "(($1)*0.01*($2))");
+        //    "500 + 10%" -> "500*(1+(10)*0.01)", "500 - 20%" -> "500*(1-(20)*0.01)"
+        s = s.replaceAll("(\\([^)]+\\)|[0-9]+(?:\\.[0-9]+)?)\\s*([+-])\\s*([0-9]+(?:\\.[0-9]+)?)%(?!\\s*[0-9(a-zA-Z])", "($1*(1$2($3)*0.01))");
+        //    Standalone trailing percentage e.g. "25%" -> "(25*0.01)" while preserving modulo "10 % 3"
+        s = s.replaceAll("([0-9]+(?:\\.[0-9]+)?)%(?=\\s*(?:$|[)+\\-*/^]))", "($1*0.01)");
+
+        // 3. Chat-style multiplication 'x' between values (e.g. "64 x 25", "50x64")
+        s = s.replaceAll("(?<=[0-9)])\\s*[xX]\\s*(?=[0-9(+\\-a-zA-Z])", "*");
+
+        // 4. Implicit multiplication: "2(3+4)" -> "2*(3+4)", "(2)(3)" -> "(2)*(3)", "5pi" -> "5*pi", "2sqrt(9)" -> "2*sqrt(9)"
+        s = s.replaceAll("(?<=[0-9)!])\\s*(?=\\()", "*");
+        s = s.replaceAll("(?<=[0-9)])\\s*(?=(?i)(?:pi|e|sqrt|cbrt|sin|cos|tan|sec|cosec|csc|cot|log10|log|ln|abs|floor|ceil|round)\\b)", "*");
+        return s;
+    }
+
+    private static String formatMathResult(double result) {
+        if (Math.abs(result) < 1e-12) return "0";
+        double abs = Math.abs(result);
+        // Large (>= 1e15) or tiny (< 1e-4) numbers: clean Hypixel-safe scientific format e.g. "1.79 x 10^308"
+        if (abs >= 1e15 || abs < 1e-4) {
+            int exp = (int) Math.floor(Math.log10(abs));
+            double mantissa = result / Math.pow(10.0, exp);
+            double roundedMantissa = Math.round(mantissa * 100.0) / 100.0;
+            if (Math.abs(roundedMantissa) >= 10.0) {
+                roundedMantissa /= 10.0;
+                exp++;
+            }
+            String mStr = (roundedMantissa == (long) roundedMantissa)
+                    ? String.valueOf((long) roundedMantissa)
+                    : String.format(Locale.US, "%.2f", roundedMantissa).replaceAll("0+$", "").replaceAll("\\.$", "");
+            return mStr + " x 10^" + exp;
+        }
+        if (result == (long) result) {
+            return String.format(Locale.US, "%,d", (long) result);
+        }
+        double rounded = Math.round(result * 10000.0) / 10000.0;
+        if (rounded == (long) rounded) {
+            return String.format(Locale.US, "%,d", (long) rounded);
+        }
+        java.text.DecimalFormat df = new java.text.DecimalFormat("#,##0.####", java.text.DecimalFormatSymbols.getInstance(Locale.US));
+        df.setGroupingUsed(true);
+        return df.format(rounded);
+    }
+
     private String safeCalcJava(String expr) {
         try {
-            expr = expr.replace("**", "^").trim();
-            if (!expr.matches("^[0-9+\\-*/%^().\\s]+$"))
+            String processed = preprocessMathExpr(expr);
+            if (!processed.matches("^[0-9a-zA-Z+\\-*/%^!().\\s]+$"))
                 return null;
-            double result = evaluateMath(expr);
-            if (Double.isInfinite(result) || Double.isNaN(result))
-                return null;
-            return result == (long) result ? String.valueOf((long) result)
-                    : String.valueOf(Math.round(result * 10000.0) / 10000.0);
+            double result = evaluateMath(processed);
+            if (Double.isNaN(result))
+                return "Undefined";
+            if (Double.isInfinite(result))
+                return (result > 0 ? "> 1.79 x 10^308" : "< -1.79 x 10^308");
+            return formatMathResult(result);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static double computeFactorial(double val) {
+        if (val < 0 || val != Math.floor(val)) {
+            throw new RuntimeException("Invalid factorial");
+        }
+        int n = (int) val;
+        if (n > 170) return Double.POSITIVE_INFINITY;
+        double acc = 1.0;
+        for (int i = 2; i <= n; i++) {
+            acc *= i;
+        }
+        return acc;
+    }
+
+    private static double evalMathFunc(String ident, double arg) {
+        if ("sqrt".equals(ident)) return Math.sqrt(arg);
+        if ("cbrt".equals(ident)) return Math.cbrt(arg);
+        if ("abs".equals(ident)) return Math.abs(arg);
+        if ("log".equals(ident) || "log10".equals(ident)) return Math.log10(arg);
+        if ("ln".equals(ident)) return Math.log(arg);
+        if ("floor".equals(ident)) return Math.floor(arg);
+        if ("ceil".equals(ident)) return Math.ceil(arg);
+        if ("round".equals(ident)) return Math.round(arg);
+        double m = ((arg % 180.0) + 180.0) % 180.0;
+        if ("sin".equals(ident)) {
+            return (Math.abs(m) < 1e-9 || Math.abs(m - 180.0) < 1e-9) ? 0.0 : Math.sin(Math.toRadians(arg));
+        }
+        if ("cos".equals(ident)) {
+            return (Math.abs(m - 90.0) < 1e-9) ? 0.0 : Math.cos(Math.toRadians(arg));
+        }
+        if ("tan".equals(ident)) {
+            if (Math.abs(m - 90.0) < 1e-9) return Double.NaN;
+            return (Math.abs(m) < 1e-9 || Math.abs(m - 180.0) < 1e-9) ? 0.0 : Math.tan(Math.toRadians(arg));
+        }
+        if ("sec".equals(ident)) {
+            if (Math.abs(m - 90.0) < 1e-9) return Double.NaN; // sec(90), sec(270) = Undefined
+            return 1.0 / Math.cos(Math.toRadians(arg));
+        }
+        if ("cosec".equals(ident) || "csc".equals(ident)) {
+            if (Math.abs(m) < 1e-9 || Math.abs(m - 180.0) < 1e-9) return Double.NaN; // cosec(0), cosec(180) = Undefined
+            return 1.0 / Math.sin(Math.toRadians(arg));
+        }
+        if ("cot".equals(ident)) {
+            if (Math.abs(m) < 1e-9 || Math.abs(m - 180.0) < 1e-9) return Double.NaN; // cot(0), cot(180) = Undefined
+            if (Math.abs(m - 90.0) < 1e-9) return 0.0;
+            return 1.0 / Math.tan(Math.toRadians(arg));
+        }
+        throw new RuntimeException("Unknown function: " + ident);
     }
 
     private double evaluateMath(final String str) {
@@ -3660,6 +3899,7 @@ public class LiveModClient implements ClientModInitializer {
             double parse() {
                 nextChar();
                 double x = parseExpression();
+                while (ch == ' ') nextChar();
                 if (pos < str.length())
                     throw new RuntimeException("Unexpected: " + (char) ch);
                 return x;
@@ -3700,13 +3940,37 @@ public class LiveModClient implements ClientModInitializer {
                 int startPos = this.pos;
                 if (eat('(')) {
                     x = parseExpression();
-                    eat(')');
+                    if (!eat(')'))
+                        throw new RuntimeException("Missing ')'");
                 } else if ((ch >= '0' && ch <= '9') || ch == '.') {
                     while ((ch >= '0' && ch <= '9') || ch == '.')
                         nextChar();
                     x = Double.parseDouble(str.substring(startPos, this.pos));
+                } else if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+                    while ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+                        nextChar();
+                    String ident = str.substring(startPos, this.pos).toLowerCase(Locale.ROOT);
+                    // Support "log10(...)" specifically without breaking "sin30" / "sqrt144"
+                    if ("log".equals(ident) && str.startsWith("10(", this.pos)) {
+                        nextChar();
+                        nextChar();
+                        ident = "log10";
+                    }
+                    if ("pi".equals(ident)) {
+                        x = Math.PI;
+                    } else if ("e".equals(ident)) {
+                        x = Math.E;
+                    } else {
+                        double arg = parseFactor();
+                        x = evalMathFunc(ident, arg);
+                    }
                 } else {
                     throw new RuntimeException("Unexpected: " + (char) ch);
+                }
+
+                // Postfix factorial: e.g. 5!, (3+2)!
+                while (eat('!')) {
+                    x = computeFactorial(x);
                 }
                 if (eat('^'))
                     x = Math.pow(x, parseFactor());
@@ -3715,294 +3979,45 @@ public class LiveModClient implements ClientModInitializer {
         }.parse();
     }
 
-    // ============================================
-    // --- HTTP SERVER HANDLERS ---
-    // ============================================
-
-    static class CoordsHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-
-            String response = "{\"error\": \"Player not found or not in world\"}";
-            int statusCode = 404;
-
-            Minecraft client = Minecraft.getInstance();
-            if (client != null && client.player != null && client.level != null) {
-                JsonObject coords = new JsonObject();
-                coords.addProperty("x", client.player.getX());
-                coords.addProperty("y", client.player.getY());
-                coords.addProperty("z", client.player.getZ());
-                coords.addProperty("yaw", client.player.getYRot());
-                coords.addProperty("pitch", client.player.getXRot());
-                coords.addProperty("world", client.level.dimension().identifier().toString());
-                coords.addProperty("biome", client.level.getBiome(client.player.blockPosition())
-                        .unwrapKey().map(key -> key.identifier().toString()).orElse("unknown"));
-                coords.addProperty("uuid", client.player.getStringUUID());
-                coords.addProperty("username", client.player.getName().getString());
-
-                String targetBlockName = "none";
-                String targetBlockId = "none";
-                String targetBlockStates = "none";
-                int targetX = 0, targetY = 0, targetZ = 0;
-
-                if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.BLOCK) {
-                    BlockHitResult blockHit = (BlockHitResult) client.hitResult;
-                    BlockPos blockPos = blockHit.getBlockPos();
-                    BlockState state = client.level.getBlockState(blockPos);
-
-                    targetX = blockPos.getX();
-                    targetY = blockPos.getY();
-                    targetZ = blockPos.getZ();
-
-                    targetBlockName = state.getBlock().getName().getString();
-                    targetBlockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-
-                    StringBuilder props = new StringBuilder();
-                    for (Property<?> prop : state.getProperties()) {
-                        props.append(prop.getName()).append("=").append(state.getValue(prop).toString()).append(",");
-                    }
-                    if (props.length() > 0) {
-                        targetBlockStates = props.substring(0, props.length() - 1);
-                    }
-                }
-
-                String heldItemId = "minecraft:air";
-                String heldItemName = "Air";
-                int heldItemCount = 0;
-
-                ItemStack heldItem = client.player.getMainHandItem();
-                if (heldItem != null && !heldItem.isEmpty()) {
-                    heldItemId = BuiltInRegistries.ITEM.getKey(heldItem.getItem()).toString();
-                    heldItemName = heldItem.getHoverName().getString().replace("\\", "\\\\").replace("\"", "\\\"");
-                    heldItemCount = heldItem.getCount();
-                }
-
-                coords.addProperty("held_item_id", heldItemId);
-                coords.addProperty("held_item_name", heldItemName);
-                coords.addProperty("held_item_count", heldItemCount);
-
-                JsonArray hotbarArr = new JsonArray();
-                for (int i = 0; i < 9; i++) {
-                    ItemStack stack = client.player.getInventory().getItem(i);
-                    JsonObject slotObj = new JsonObject();
-                    slotObj.addProperty("slot", i);
-                    if (stack != null && !stack.isEmpty()) {
-                        slotObj.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
-                        slotObj.addProperty("name", stack.getHoverName().getString());
-                        slotObj.addProperty("count", stack.getCount());
-                    } else {
-                        slotObj.addProperty("id", "minecraft:air");
-                        slotObj.addProperty("name", "Air");
-                        slotObj.addProperty("count", 0);
-                    }
-                    hotbarArr.add(slotObj);
-                }
-                coords.add("hotbar", hotbarArr);
-
-                response = coords.toString();
-                statusCode = 200;
-            }
-
-            byte[] responseBytes = response.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(statusCode, responseBytes.length);
-            OutputStream os = exchange.getResponseBody();
-            os.write(responseBytes);
-            os.close();
-        }
-    }
-
-    static class ChatHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
-
-            StringBuilder jsonBuilder = new StringBuilder();
-            jsonBuilder.append("{\n  \"messages\": [\n");
-
-            synchronized (chatHistory) {
-                for (int i = 0; i < chatHistory.size(); i++) {
-                    jsonBuilder.append("    \"").append(chatHistory.get(i)).append("\"");
-                    if (i < chatHistory.size() - 1)
-                        jsonBuilder.append(",");
-                    jsonBuilder.append("\n");
-                }
-            }
-            jsonBuilder.append("  ]\n}");
-
-            byte[] responseBytes = jsonBuilder.toString().getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, responseBytes.length);
-            OutputStream os = exchange.getResponseBody();
-            os.write(responseBytes);
-            os.close();
-        }
-    }
-
-    static class ExtraHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-
-            String response = "{\"error\": \"World not loaded\"}";
-            int statusCode = 404;
-
-            Minecraft client = Minecraft.getInstance();
-            if (client != null && client.level != null && client.player != null) {
-
-                StringBuilder playersJson = new StringBuilder("[");
-                for (Player player : client.level.players()) {
-                    if (player == client.player)
-                        continue;
-
-                    double dist = client.player.distanceTo(player);
-                    if (dist > 64)
-                        continue;
-
-                    String name = player.getName().getString();
-                    playersJson.append(String.format(Locale.US,
-                            "{\"name\": \"%s\", \"dist\": %.1f, \"x\": %.1f, \"y\": %.1f, \"z\": %.1f},",
-                            name, dist, player.getX(), player.getY(), player.getZ()));
-                }
-                if (playersJson.length() > 1)
-                    playersJson.setLength(playersJson.length() - 1);
-                playersJson.append("]");
-
-                StringBuilder entitiesJson = new StringBuilder("[");
-                for (Entity entity : client.level.entitiesForRendering()) {
-                    if (entity instanceof Player || entity == client.player)
-                        continue;
-
-                    double dist = client.player.distanceTo(entity);
-                    if (dist > 32)
-                        continue;
-
-                    String type = entity.getType().getDescription().getString();
-                    String customName = entity.hasCustomName()
-                            ? entity.getCustomName().getString().replace("\"", "\\\"")
-                            : "none";
-                    int id = entity.getId();
-
-                    entitiesJson.append(String.format(Locale.US,
-                            "{\"type\": \"%s\", \"name\": \"%s\", \"id\": %d, \"dist\": %.1f, \"x\": %.1f, \"y\": %.1f, \"z\": %.1f},",
-                            type, customName, id, dist, entity.getX(), entity.getY(), entity.getZ()));
-                }
-                if (entitiesJson.length() > 1)
-                    entitiesJson.setLength(entitiesJson.length() - 1);
-                entitiesJson.append("]");
-
-                StringBuilder soundsJson = new StringBuilder("[");
-                synchronized (recentSounds) {
-                    for (int i = 0; i < recentSounds.size(); i++) {
-                        soundsJson.append("\"").append(recentSounds.get(i)).append("\"");
-                        if (i < recentSounds.size() - 1)
-                            soundsJson.append(",");
-                    }
-                }
-                soundsJson.append("]");
-
-                response = String.format("{\"nearby_players\": %s, \"nearby_entities\": %s, \"recent_sounds\": %s}",
-                        playersJson.toString(), entitiesJson.toString(), soundsJson.toString());
-                statusCode = 200;
-            }
-
-            byte[] responseBytes = response.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(statusCode, responseBytes.length);
-            OutputStream os = exchange.getResponseBody();
-            os.write(responseBytes);
-            os.close();
-        }
-    }
-
-    static class TabHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
-
-            StringBuilder jsonBuilder = new StringBuilder();
-            jsonBuilder.append("{");
-
-            Minecraft client = Minecraft.getInstance();
-
-            // 1. Tablist Logic
-            jsonBuilder.append("\"tablist\": [");
-            if (client != null && client.getConnection() != null) {
-                List<String> tabNames = new ArrayList<>();
-                for (net.minecraft.client.multiplayer.PlayerInfo entry : client.getConnection().getOnlinePlayers()) {
-                    if (entry.getProfile() != null) {
-                        String name = entry.getProfile().name();
-
-                        if (name != null) {
-                            name = name.replaceAll("§.", "").replace("\"", "\\\"").trim();
-                            if (!name.isEmpty()) {
-                                tabNames.add("\"" + name + "\"");
-                            }
-                        }
-                    }
-                }
-                jsonBuilder.append(String.join(",", tabNames));
-            }
-            jsonBuilder.append("],");
-
-            // 2. Scoreboard Logic
-            jsonBuilder.append("\"scoreboard\": {\"title\": \"Unknown\", \"lines\": []}");
-
-            try {
-                if (client != null && client.level != null) {
-                    net.minecraft.world.scores.Scoreboard scoreboard = client.level.getScoreboard();
-                    if (scoreboard != null) {
-                        Collection<net.minecraft.world.scores.Objective> objectives = scoreboard
-                                .getObjectives();
-                        if (!objectives.isEmpty()) {
-
-                            net.minecraft.world.scores.Objective objective = objectives.iterator().next();
-                            String title = objective.getDisplayName().getString().replaceAll("§.", "").replace("\"",
-                                    "\\\"");
-
-                            List<String> lines = new ArrayList<>();
-
-                            for (net.minecraft.world.scores.PlayerTeam team : scoreboard.getPlayerTeams()) {
-                                String prefix = team.getPlayerPrefix().getString();
-                                String suffix = team.getPlayerSuffix().getString();
-
-                                String players = "";
-                                for (String p : team.getPlayers()) {
-                                    players += p;
-                                }
-
-                                String line = (prefix + players + suffix).replaceAll("§.", "").replace("\"", "\\\"")
-                                        .trim();
-
-                                if (!line.isEmpty() && !line.startsWith("?") && line.length() > 1) {
-                                    lines.add("\"" + line + "\"");
-                                }
-                            }
-
-                            String sbJson = String.format("{\"title\": \"%s\", \"lines\": [%s]}", title,
-                                    String.join(",", lines));
-                            jsonBuilder.setLength(jsonBuilder.lastIndexOf("\"scoreboard\":") + 14);
-                            jsonBuilder.append(sbJson);
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                // Ignore any internal MC mapping errors gracefully
-            }
-
-            jsonBuilder.append("}");
-
-            byte[] responseBytes = jsonBuilder.toString().getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, responseBytes.length);
-            OutputStream os = exchange.getResponseBody();
-            os.write(responseBytes);
-            os.close();
-        }
-    }
+    // Local HTTP server handlers omitted in public source export.
 
     public static final Map<String, String> UUID_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * 0ms local-only UUID resolver (UUID_CACHE + client player + online Tab List).
+     * Never performs network calls so Flask lookups start immediately.
+     */
+    public static String resolveUuidFast(String username) {
+        if (username == null || username.trim().isEmpty())
+            return "";
+        String cleanName = username.trim().toLowerCase(Locale.ROOT);
+        String cached = UUID_CACHE.get(cleanName);
+        if (cached != null)
+            return cached;
+
+        Minecraft client = Minecraft.getInstance();
+        if (client != null) {
+            if (client.player != null && client.player.getName().getString().equalsIgnoreCase(cleanName)) {
+                String uuidStr = client.player.getUUID().toString().replace("-", "");
+                UUID_CACHE.put(cleanName, uuidStr);
+                return uuidStr;
+            }
+            if (client.getConnection() != null) {
+                for (net.minecraft.client.multiplayer.PlayerInfo info : client.getConnection().getOnlinePlayers()) {
+                    com.mojang.authlib.GameProfile gp = info.getProfile();
+                    if (gp != null && gp.name() != null && gp.name().equalsIgnoreCase(cleanName)) {
+                        UUID uuid = gp.id();
+                        if (uuid != null) {
+                            String uuidStr = uuid.toString().replace("-", "");
+                            UUID_CACHE.put(cleanName, uuidStr);
+                            return uuidStr;
+                        }
+                    }
+                }
+            }
+        }
+        return "";
+    }
 
     public static String resolveUuid(String username) {
         if (username == null || username.trim().isEmpty())
@@ -4036,7 +4051,7 @@ public class LiveModClient implements ClientModInitializer {
             }
         }
 
-        // External UUID API calls omitted in public source release.
+        // External UUID APIs omitted in public source export (local online players only).
         return cleanName;
     }
 
@@ -4098,7 +4113,7 @@ public class LiveModClient implements ClientModInitializer {
     }
 
     private static void uploadProfileToFlaskAsync(String identifier, String cleanUuid, JsonObject root) {
-        // Remote profile upload omitted in public source release.
+        // Remote upload omitted in public source export.
     }
 
     private static JsonObject loadProfileFromCacheFile(String identifier) {
@@ -4129,16 +4144,15 @@ public class LiveModClient implements ClientModInitializer {
         return null;
     }
 
-    private static JsonObject fetchEliteSkyblockProfileDirect(String cleanUuid) {
-        return fetchEliteSkyblockProfileDirect(cleanUuid, 3000);
+    private static JsonObject fetchCachedProfileDirect(String cleanUuid) {
+        return fetchCachedProfileDirect(cleanUuid, 12_000);
     }
 
-    private static JsonObject fetchEliteSkyblockProfileDirect(String cleanUuid, int readTimeoutMs) {
-        // External profile API call omitted in public source release.
-        return null;
+    private static JsonObject fetchCachedProfileDirect(String cleanUuid, int readTimeoutMs) {
+        return loadProfileFromCacheFile(cleanUuid);
     }
 
-    private static JsonObject fetchEliteSkyblockProfile(String identifier) {
+    private static JsonObject fetchCachedProfile(String identifier) {
         if (identifier == null || identifier.trim().isEmpty())
             return null;
         String cleanId = identifier.trim().replace("-", "").toLowerCase();
@@ -4159,7 +4173,6 @@ public class LiveModClient implements ClientModInitializer {
         if (fromFile != null)
             return fromFile;
 
-        // If identifier was username, resolve uuid
         String cleanUuid = cleanId;
         String cleanName = cleanId;
         if (cleanId.length() != 32 || !cleanId.matches("^[0-9a-fA-F]{32}$")) {
@@ -4171,17 +4184,6 @@ public class LiveModClient implements ClientModInitializer {
                     saveProfileToCacheFile(cleanName, cleanUuid, fromUuidFile);
                     return fromUuidFile;
                 }
-            }
-        }
-
-        // Remote profile lookup omitted in public source release.
-
-        // 4. Direct call to EliteSkyblock API
-        if (!cleanUuid.isEmpty()) {
-            JsonObject eliteRoot = fetchEliteSkyblockProfileDirect(cleanUuid);
-            if (eliteRoot != null) {
-                saveProfileToCacheFile(cleanName, cleanUuid, eliteRoot);
-                return eliteRoot;
             }
         }
 
@@ -4483,11 +4485,7 @@ public class LiveModClient implements ClientModInitializer {
         }
     }
 
-    // ===================== !class RACED LOOKUP =====================
-    // First-time !class used to send "?" because the sources were tried one after another with
-    // short 3s read timeouts, while the Flask/EliteSkyblock first fetch (no cache file yet) takes
-    // longer. Now all sources race in parallel with longer timeouts; the first real class wins.
-
+    // ===================== !class LOCAL LOOKUP =====================
     private static final java.util.concurrent.ExecutorService CLASS_LOOKUP_POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "LiveVA-ClassLookup");
         t.setDaemon(true);
@@ -4555,37 +4553,29 @@ public class LiveModClient implements ClientModInitializer {
         return result;
     }
 
-    /** Source A: Flask /class (server fetches + saves the profile file on first call, so allow a long read). */
+    /** Source A: External backend omitted in public source export. */
     private static String classFromFlask(String cleanMember, String cleanUuid) {
-        // Remote backend lookup omitted in public source release.
         return null;
     }
 
-    /** Source B: local profile cache file, else direct EliteSkyblock selected profile. */
+    /** Source B: local profile cache file only. */
     private static String classFromEliteDirect(String cleanMember, String cleanUuid) {
         if (cleanUuid == null || cleanUuid.isEmpty())
             return null;
         try {
             JsonObject root = loadProfileFromCacheFile(cleanUuid);
-            if (root == null) {
-                root = fetchEliteSkyblockProfileDirect(cleanUuid, 8500);
-                if (root != null) {
-                    saveProfileToCacheFile(cleanMember.toLowerCase(), cleanUuid, root);
-                }
-            }
             return root != null ? extractDungeonClassFromElite(root) : null;
         } catch (Exception ignored) {
         }
         return null;
     }
 
-    /** Source C: optional external dungeon lookup (omitted in public build). */
+    /** Source C: External dungeons API omitted in public source export. */
     private static String classFromLiveVaMe(String cleanMember) {
-        // External dungeon lookup omitted in public source release.
         return null;
     }
 
-    /** Source D: local cached profile fallback; selected class, else highest-XP class. */
+    /** Source D: Cached profile lookup only. */
     private static String classFromOdin(String cleanUuid) {
         if (cleanUuid == null || cleanUuid.isEmpty())
             return null;
@@ -4756,7 +4746,7 @@ public class LiveModClient implements ClientModInitializer {
 
                 String cleanUuid = targetUuid.replace("-", "");
                 JsonObject root = null;
-                JsonObject eliteRoot = fetchEliteSkyblockProfile(cleanUuid);
+                JsonObject eliteRoot = fetchCachedProfile(cleanUuid);
                 if (eliteRoot != null && eliteRoot.has("unparsed") && eliteRoot.get("unparsed").isJsonObject()) {
                     JsonObject memberObj = eliteRoot.getAsJsonObject("unparsed");
                     if (eliteRoot.has("memberData") && eliteRoot.get("memberData").isJsonObject()) {
@@ -5048,36 +5038,18 @@ public class LiveModClient implements ClientModInitializer {
         if ((task != null && task.cancelled.get()) || (cmdKey != null && BotCoordinator.isRecentlyAnswered(cmdKey))) {
             return;
         }
-        String targetUuid = "";
-        if (client != null && client.player != null && target.equalsIgnoreCase(client.player.getName().getString())) {
-            targetUuid = client.player.getUUID().toString().replace("-", "").toLowerCase();
-        } else {
-            String resUuid = resolveUuid(target);
-            if (resUuid != null && !resUuid.isEmpty())
-                targetUuid = resUuid.replace("-", "").toLowerCase();
-        }
+        String cacheKey = target != null ? target.trim().toLowerCase(Locale.ROOT) : "";
 
-        // Remote backend power lookup omitted in public source release.
-
-        // Priority 2: Direct call to EliteSkyblock API (Mojang UUID -> EliteSkyblock
-        // selected profile)
-        if ((task != null && task.cancelled.get()) || (cmdKey != null && BotCoordinator.isRecentlyAnswered(cmdKey))) {
-            return;
-        }
+        // External API lookups omitted in public source export (uses local cache only).
+        String targetUuid = resolveUuidFast(target).replace("-", "").toLowerCase(Locale.ROOT);
         try {
-            String cleanUuid = targetUuid;
-            if (cleanUuid.isEmpty()) {
-                String uuid = resolveUuid(target);
-                if (uuid != null && !uuid.isEmpty()) {
-                    cleanUuid = uuid.replace("-", "").toLowerCase();
-                }
-            }
-            if (!cleanUuid.isEmpty()) {
-                JsonObject eliteRoot = fetchEliteSkyblockProfile(cleanUuid);
+            if (!targetUuid.isEmpty()) {
+                JsonObject eliteRoot = fetchCachedProfileDirect(targetUuid, 12_000);
                 if (eliteRoot != null) {
                     String powerStr = extractPowerFromElite(eliteRoot);
                     if (powerStr != null && !powerStr.isEmpty()) {
                         String response = target + " --> " + powerStr;
+                        FAST_POWER_CACHE.put(cacheKey, new CachedPowerEntry(response, System.currentTimeMillis()));
                         final String finalMsg = channelPrefix + appendAd(response);
                         BotCoordinator.sendIfUnclaimed(client, task, cmdKey, finalMsg);
                         return;
@@ -5088,6 +5060,13 @@ public class LiveModClient implements ClientModInitializer {
         }
 
         if ((task != null && task.cancelled.get()) || (cmdKey != null && BotCoordinator.isRecentlyAnswered(cmdKey))) {
+            return;
+        }
+        // Emergency fallback if both live endpoints temporarily failed
+        CachedPowerEntry fallbackPower = FAST_POWER_CACHE.get(cacheKey);
+        if (fallbackPower != null && (System.currentTimeMillis() - fallbackPower.cachedAtMs()) < FALLBACK_CACHE_TTL_MS) {
+            final String finalMsg = channelPrefix + appendAd(fallbackPower.formattedResponse());
+            BotCoordinator.sendIfUnclaimed(client, task, cmdKey, finalMsg);
             return;
         }
         client.execute(() -> {
@@ -5103,6 +5082,7 @@ public class LiveModClient implements ClientModInitializer {
         public double coopBank = 0;
         public double personalBank = 0;
         public String profileName = "";
+        public boolean isCoop = true;
         public boolean found = false;
         public boolean claimedByOther = false;
     }
@@ -5143,10 +5123,83 @@ public class LiveModClient implements ClientModInitializer {
         handleCoinsCommand(client, target, channelPrefix, null, null);
     }
 
+    private static double parsePurseFromLine(String rawLine) {
+        if (rawLine == null || rawLine.isEmpty()) return -1.0;
+        String clean = ChatFormatting.stripFormatting(rawLine);
+        if (clean == null || clean.isEmpty()) return -1.0;
+        // Strip Hypixel's invisible/emoji dummy holder characters (e.g. 🎂, 👽) so split numbers stay intact
+        clean = clean.replaceAll("[^\\x20-\\x7E]", "").trim();
+        Matcher m = SCOREBOARD_PURSE_PATTERN.matcher(clean);
+        if (m.find()) {
+            String numStr = m.group(1).replace(",", "");
+            double val = Double.parseDouble(numStr);
+            String unit = m.group(2);
+            if (unit != null) {
+                switch (unit.toUpperCase(Locale.ROOT)) {
+                    case "K" -> val *= 1_000.0;
+                    case "M" -> val *= 1_000_000.0;
+                    case "B" -> val *= 1_000_000_000.0;
+                }
+            }
+            return val;
+        }
+        return -1.0;
+    }
+
+    public static double readLiveScoreboardPursePublic(Minecraft client) {
+        return readLiveScoreboardPurse(client);
+    }
+
+    private static double readLiveScoreboardPurse(Minecraft client) {
+        try {
+            if (client == null || client.level == null) return -1.0;
+            net.minecraft.world.scores.Scoreboard scoreboard = client.level.getScoreboard();
+            if (scoreboard == null) return -1.0;
+
+            // 1. Primary: Read active SIDEBAR objective entries cleanly (prefix + suffix without dummy holder)
+            net.minecraft.world.scores.Objective sidebar = scoreboard.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR);
+            if (sidebar != null) {
+                for (net.minecraft.world.scores.PlayerScoreEntry entry : scoreboard.listPlayerScores(sidebar)) {
+                    if (entry.display() != null) {
+                        double val = parsePurseFromLine(entry.display().getString());
+                        if (val >= 0.0) return val;
+                    }
+                    net.minecraft.world.scores.PlayerTeam team = scoreboard.getPlayersTeam(entry.owner());
+                    if (team != null) {
+                        // Concatenate prefix + suffix directly (skip dummy entry.owner() which can split numbers)
+                        String joined = team.getPlayerPrefix().getString() + team.getPlayerSuffix().getString();
+                        double val = parsePurseFromLine(joined);
+                        if (val >= 0.0) return val;
+                    }
+                }
+            }
+
+            // 2. Fallback: Scan all PlayerTeams using prefix + suffix only (never inserting fake player holder)
+            for (net.minecraft.world.scores.PlayerTeam team : scoreboard.getPlayerTeams()) {
+                String joined = team.getPlayerPrefix().getString() + team.getPlayerSuffix().getString();
+                double val = parsePurseFromLine(joined);
+                if (val >= 0.0) return val;
+            }
+        } catch (Exception ignored) {
+        }
+        return -1.0;
+    }
+
     private static void handleCoinsCommand(Minecraft client, String target, String channelPrefix,
             BotCoordinator.PendingTask task, String cmdKey) {
         if ((task != null && task.cancelled.get()) || (cmdKey != null && BotCoordinator.isRecentlyAnswered(cmdKey))) {
             return;
+        }
+        // True 0ms real-time purse from live SkyBlock scoreboard when querying yourself
+        if (client != null && client.player != null && target != null
+                && target.equalsIgnoreCase(client.player.getGameProfile().name())) {
+            double livePurse = readLiveScoreboardPurse(client);
+            if (livePurse >= 0.0) {
+                String response = target + " --> Purse: " + formatCoinsDetail(livePurse);
+                final String finalMsg = channelPrefix + appendAd(response);
+                BotCoordinator.sendIfUnclaimed(client, task, cmdKey, finalMsg);
+                return;
+            }
         }
         CurrencyResult res = fetchCurrencyData(client, target, cmdKey);
         if (res != null && res.claimedByOther) {
@@ -5173,23 +5226,133 @@ public class LiveModClient implements ClientModInitializer {
         handleBankCommand(client, target, channelPrefix, null, null, null);
     }
 
+    private static double parseScaledCoins(String numStr, String unit) {
+        if (numStr == null || numStr.isEmpty()) return -1.0;
+        double val = Double.parseDouble(numStr.replace(",", ""));
+        if (unit != null) {
+            switch (unit.toUpperCase(Locale.ROOT)) {
+                case "K" -> val *= 1_000.0;
+                case "M" -> val *= 1_000_000.0;
+                case "B" -> val *= 1_000_000_000.0;
+            }
+        }
+        return val;
+    }
+
+    private static void trackLiveBankFromChat(Minecraft client, String cleanText) {
+        if (cleanText == null || cleanText.isEmpty()) return;
+        Matcher m = CHAT_BANK_UPDATE_PATTERN.matcher(cleanText);
+        if (!m.find()) return;
+        try {
+            double newBalance = parseScaledCoins(m.group(1), m.group(2));
+            if (newBalance < 0.0) return;
+
+            String screenTitle = "";
+            if (client != null && client.gui != null && client.gui.screen() != null
+                    && client.gui.screen().getTitle() != null) {
+                screenTitle = client.gui.screen().getTitle().getString().toLowerCase(Locale.ROOT);
+            }
+
+            if (screenTitle.contains("personal")) {
+                liveSelfPersonalBank = newBalance;
+                if (liveSelfCoopBank < 0.0) liveSelfCoopBank = 0.0;
+            } else if (screenTitle.contains("co-op") || screenTitle.contains("coop")) {
+                liveSelfCoopBank = newBalance;
+                liveSelfIsCoop = true;
+                if (liveSelfPersonalBank < 0.0) liveSelfPersonalBank = 0.0;
+            } else {
+                // If bank screen already closed or title is generic, check Tab List or default to personal/solo bank
+                CurrencyResult tabRes = readLiveTabBank(client);
+                if (tabRes != null && tabRes.found) {
+                    liveSelfCoopBank = tabRes.coopBank;
+                    liveSelfPersonalBank = tabRes.personalBank;
+                    liveSelfIsCoop = tabRes.isCoop;
+                } else {
+                    liveSelfPersonalBank = newBalance;
+                    if (liveSelfCoopBank < 0.0) liveSelfCoopBank = 0.0;
+                }
+            }
+            liveSelfBankUpdatedAtMs = System.currentTimeMillis();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static CurrencyResult readLiveTabBank(Minecraft client) {
+        try {
+            if (client == null || client.getConnection() == null) return null;
+            for (net.minecraft.client.multiplayer.PlayerInfo entry : client.getConnection().getOnlinePlayers()) {
+                if (entry == null || entry.getTabListDisplayName() == null) continue;
+                String clean = ChatFormatting.stripFormatting(entry.getTabListDisplayName().getString());
+                if (clean == null || clean.isEmpty()) continue;
+                clean = clean.replaceAll("[^\\x20-\\x7E]", "").trim();
+                Matcher m = TAB_BANK_PATTERN.matcher(clean);
+                if (m.find()) {
+                    double first = parseScaledCoins(m.group(1), m.group(2));
+                    if (first < 0.0) continue;
+                    CurrencyResult res = new CurrencyResult();
+                    if (m.group(3) != null) {
+                        // Co-op profile format: "Bank: <Co-op> / <Personal>"
+                        double second = parseScaledCoins(m.group(3), m.group(4));
+                        res.isCoop = true;
+                        res.coopBank = first;
+                        res.personalBank = Math.max(0.0, second);
+                    } else {
+                        // Solo profile format (no Co-op bank, personal only): "Bank: <Amount>"
+                        res.isCoop = false;
+                        res.coopBank = 0.0;
+                        res.personalBank = first;
+                    }
+                    res.found = true;
+                    return res;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private static void handleBankCommand(Minecraft client, String target, String channelPrefix, String bankType,
             BotCoordinator.PendingTask task, String cmdKey) {
         if ((task != null && task.cancelled.get()) || (cmdKey != null && BotCoordinator.isRecentlyAnswered(cmdKey))) {
             return;
         }
-        CurrencyResult res = fetchCurrencyData(client, target, cmdKey);
+        CurrencyResult res = null;
+        // True 0ms real-time bank for yourself via SkyBlock Tab List ("Bank: X / Y") or recent deposit/withdraw chat
+        if (client != null && client.player != null && target != null
+                && target.equalsIgnoreCase(client.player.getGameProfile().name())) {
+            res = readLiveTabBank(client);
+            if ((res == null || !res.found) && liveSelfBankUpdatedAtMs > 0L
+                    && (System.currentTimeMillis() - liveSelfBankUpdatedAtMs) < 15L * 60L * 1000L) {
+                res = new CurrencyResult();
+                res.isCoop = liveSelfIsCoop;
+                res.coopBank = Math.max(0.0, liveSelfCoopBank);
+                res.personalBank = Math.max(0.0, liveSelfPersonalBank);
+                res.found = true;
+            }
+        }
+        if (res == null || !res.found) {
+            res = fetchCurrencyData(client, target, cmdKey);
+        }
         if (res != null && res.claimedByOther) {
             return; // Another LiveVA user already claimed & replied
         }
         if (res != null && res.found) {
             String response;
             if (bankType != null && bankType.toLowerCase().startsWith("c")) {
-                response = target + " --> Co-op Bank: " + formatCoinsDetail(res.coopBank);
+                if (!res.isCoop) {
+                    response = target + " --> Co-op Bank: None (Solo Profile)";
+                } else {
+                    response = target + " --> Co-op Bank: " + formatCoinsDetail(res.coopBank);
+                }
             } else if (bankType != null && bankType.toLowerCase().startsWith("p")) {
-                response = target + " --> Personal Bank: " + formatCoinsDetail(res.personalBank);
+                double pVal = (!res.isCoop && res.personalBank <= 0 && res.coopBank > 0) ? res.coopBank : res.personalBank;
+                response = target + " --> Personal Bank: " + formatCoinsDetail(pVal);
             } else {
-                response = target + " --> Bank: " + formatBankDetail(res.coopBank, res.personalBank);
+                if (!res.isCoop) {
+                    response = target + " --> Bank: " + formatCoinsDetail(res.personalBank) + " (Personal)";
+                } else {
+                    response = target + " --> Bank: " + formatBankDetail(res.coopBank, res.personalBank);
+                }
             }
             final String finalMsg = channelPrefix + appendAd(response);
             BotCoordinator.sendIfUnclaimed(client, task, cmdKey, finalMsg);
@@ -5211,21 +5374,14 @@ public class LiveModClient implements ClientModInitializer {
     }
 
     private static CurrencyResult fetchCurrencyData(Minecraft client, String target, String claimKey) {
-        String targetUuid = "";
-        if (client != null && client.player != null && target.equalsIgnoreCase(client.player.getName().getString())) {
-            targetUuid = client.player.getUUID().toString();
-        } else {
-            targetUuid = resolveUuid(target);
-        }
+        String cacheKey = target != null ? target.trim().toLowerCase(Locale.ROOT) : "";
 
-        // Remote backend currency lookup omitted in public source release.
-
-        // Priority 2: Fallback to direct client call to EliteSkyblock API (selected
-        // profile)
+        // External currency API calls omitted in public source export (local cache only).
+        String targetUuid = resolveUuidFast(target);
         if (targetUuid != null && !targetUuid.isEmpty()) {
             String cleanTargetUuid = targetUuid.replace("-", "").toLowerCase();
             try {
-                JsonObject eliteRoot = fetchEliteSkyblockProfile(cleanTargetUuid);
+                JsonObject eliteRoot = fetchCachedProfileDirect(cleanTargetUuid, 12_000);
                 if (eliteRoot != null) {
                     CurrencyResult res = new CurrencyResult();
                     if (eliteRoot.has("purse") && !eliteRoot.get("purse").isJsonNull()) {
@@ -5272,6 +5428,7 @@ public class LiveModClient implements ClientModInitializer {
                         res.profileName = eliteRoot.get("cute_name").getAsString();
                     }
                     if (res.found) {
+                        FAST_CURRENCY_CACHE.put(cacheKey, new CachedCurrencyEntry(res, System.currentTimeMillis()));
                         return res;
                     }
                 }
@@ -5279,7 +5436,11 @@ public class LiveModClient implements ClientModInitializer {
             }
         }
 
-        // Priority 3 (Last): Fallback to local skyblockapi/currency.json file
+        // Priority 3 (Last): Emergency fallback to recent memory cache or local skyblockapi/currency.json
+        CachedCurrencyEntry fallbackCurr = FAST_CURRENCY_CACHE.get(cacheKey);
+        if (fallbackCurr != null && (System.currentTimeMillis() - fallbackCurr.cachedAtMs()) < FALLBACK_CACHE_TTL_MS) {
+            return fallbackCurr.result();
+        }
         if (targetUuid != null && !targetUuid.isEmpty()) {
             String cleanTargetUuid = targetUuid.replace("-", "").toLowerCase();
             CurrencyResult localRes = readCurrencyFromJson(cleanTargetUuid);

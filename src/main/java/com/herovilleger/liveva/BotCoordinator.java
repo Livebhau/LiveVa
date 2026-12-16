@@ -22,7 +22,7 @@ public class BotCoordinator {
 
     // Reply sniffer patterns matching LiveModClient outgoing chat formats
     private static final Pattern SNIFF_CHAT_LINE = Pattern.compile(
-            "^(Guild > |Party > )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*\\[.*?\\])*:\\s*(.+)$",
+            "^(Guild > |Party > )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*(.+)$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_PURSE = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+-->\\s+Purse:",
@@ -37,7 +37,7 @@ public class BotCoordinator {
             "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+\\u27A4\\s+\\d+\\s+M7s for CA50",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_MATH = Pattern.compile(
-            "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+),\\s+(.+?)\\s*=\\s*[-0-9.E+]+$",
+            "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+),\\s+(.+?)\\s*=\\s*(?:Undefined|[-0-9.,E+x^<>\\s]+)$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_DEFAULT_BOOM = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?BOOM\\s+([a-zA-Z0-9_]+)\\b",
@@ -443,7 +443,7 @@ public class BotCoordinator {
     /**
      * Computes fast, collision-safe staggered backoff delay in milliseconds:
      * - Self-sent command -> 0ms (Self-First Rule).
-     * - Known active peers in (scope + cmdType) -> Rotated Leader (40ms / 950-1400ms / 1850-2500ms / skip).
+     * - Known active peers in (scope + cmdType) -> Rotated Leader (50ms / 950-1400ms / 2200ms / skip).
      * - Solo in public lobby (no other LiveVA user in Tab List) -> 40ms (near-instant).
      * - Unknown multi-user fallback -> Compact 4-slot deterministic stagger (60ms .. 1060ms, 320ms gap).
      * Returns -1L if this client should skip scheduling entirely.
@@ -484,7 +484,7 @@ public class BotCoordinator {
         }
 
         // 4. Compact unknown-peer stagger: 4 deterministic slots (60ms, 380ms, 700ms, 1020ms + 0..35ms jitter)
-        // Fast (~0.06s - 1.05s) while 320ms gap + chat sniffer prevents duplicate spam.
+        // Fast (~0.06s - 1.05s) while 320ms gap + chat sniffer + backend claim_key still prevents duplicate spam.
         int slot = ((myLower + "|" + cmdKey).hashCode() & 0x7fffffff) % 4;
         int jitter = ThreadLocalRandom.current().nextInt(35);
         return 60L + (slot * 320L) + jitter;

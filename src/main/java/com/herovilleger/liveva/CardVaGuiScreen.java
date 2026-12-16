@@ -312,11 +312,32 @@ public class CardVaGuiScreen extends Screen {
         mainItems.add(new ButtonCard("General", "Cosmetics Studio", "Open your free 3D Cosmetics, animated gradients & self-alias editor",
                 "OPEN", () -> {
                     saveCurrentTabScroll();
-                    selectedMainCat = 4;
+                    hubMode = false;
+                    if (searchBox != null && !searchBox.text.isEmpty()) {
+                        searchBox.text = "";
+                        searchBox.cursor = 0;
+                    }
+                    for (int i = 0; i < MAIN_CATEGORIES.length; i++) {
+                        if ("Cosmetics".equals(MAIN_CATEGORIES[i])) {
+                            selectedMainCat = i;
+                            break;
+                        }
+                    }
                     restoreCurrentTabScroll();
                     openDropdown = null;
                     contextMenuCard = null;
                 }));
+        mainItems.add(new ButtonCard("General", "HUD Editor (/va hud)", "Drag, scale & toggle LiveVA HUD overlays on your screen",
+                "EDIT HUD", () -> {
+                    if (minecraft != null) {
+                        minecraft.gui.setScreen(new HudEditorScreen(this));
+                    }
+                }));
+        mainItems.add(new ToggleCard("General", "Modrinth Update Notifier", "Checks Modrinth once per session and alerts when a newer LiveVA build is out",
+                () -> ModrinthUpdateChecker.checkUpdatesEnabled, v -> { ModrinthUpdateChecker.checkUpdatesEnabled = v; markConfigDirty(); })
+                .withReset(() -> { ModrinthUpdateChecker.checkUpdatesEnabled = true; markConfigDirty(); }));
+        mainItems.add(new ButtonCard("General", "Check Modrinth Updates Now", "Immediately checks Modrinth for a newer LiveVA version",
+                "CHECK", ModrinthUpdateChecker::checkManualAsync));
         mainItems.add(new ToggleCard("General", "AFK Auto-Reply", "Automatically replies with your AFK message when mentioned or messaged",
                 () -> LiveModClient.isAfk, v -> { LiveModClient.isAfk = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.isAfk = false; markConfigDirty(); }));
@@ -426,6 +447,17 @@ public class CardVaGuiScreen extends Screen {
 
         // ---------- DUNGEONS ----------
         mainItems.add(new SectionPill("Dungeons", "DUNGEON UTILITIES"));
+        GroupCard dtGroup = new GroupCard("Dungeons", "!dt Downtime Alerts", "Alerts with Title, Sound & Party Reminder at end of run when someone types !dt");
+        dtGroup.addChild(new ToggleCard("Dungeons", "Enable !dt Alerts", "Tracks !dt / !downtime requests in Party Chat and alerts at run end",
+                () -> DowntimeManager.dtAlertEnabled, v -> { DowntimeManager.dtAlertEnabled = v; markConfigDirty(); })
+                .withReset(() -> { DowntimeManager.dtAlertEnabled = true; markConfigDirty(); }));
+        dtGroup.addChild(new ToggleCard("Dungeons", "Party Chat DT Reminder", "Sends a single Downtime Reminder to Party Chat at end of run",
+                () -> DowntimeManager.dtPartyRemind, v -> { DowntimeManager.dtPartyRemind = v; markConfigDirty(); })
+                .withReset(() -> { DowntimeManager.dtPartyRemind = true; markConfigDirty(); }));
+        dtGroup.addChild(new ToggleCard("Dungeons", "Play DT Alert Sound", "Plays a chime when the Downtime Alert triggers at end of run",
+                () -> DowntimeManager.dtPlaySound, v -> { DowntimeManager.dtPlaySound = v; markConfigDirty(); })
+                .withReset(() -> { DowntimeManager.dtPlaySound = true; markConfigDirty(); }));
+        mainItems.add(dtGroup);
         mainItems.add(new ToggleCard("Dungeons", "Boom Death Bot", "Sends your boom message when a teammate dies in Dungeons",
                 () -> LiveModClient.deathBot, v -> { LiveModClient.deathBot = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.deathBot = true; markConfigDirty(); }));
@@ -637,7 +669,7 @@ public class CardVaGuiScreen extends Screen {
                 val -> { d.wingsScale = val; d.showWings = true; markCosmeticDirty(); })
                 .withReset(() -> { d.wingsScale = 1.0f; markCosmeticDirty(); }));
 
-        GroupCard visGroup = new GroupCard("Cosmetics", "Visibility & Lobby Alerts", "Control which cosmetic layers render locally");
+        GroupCard visGroup = new GroupCard("Cosmetics", "Visibility Settings", "Control which cosmetic layers render locally");
         visGroup.addChild(new ToggleCard("Cosmetics", "Enable All Cosmetics", "Master switch for all LiveVA cosmetics",
                 () -> CosmeticManager.cosmeticsEnabled, v -> { CosmeticManager.cosmeticsEnabled = v; markConfigDirty(); CosmeticManager.rebuildTextReplacer(); })
                 .withReset(() -> { CosmeticManager.cosmeticsEnabled = true; markConfigDirty(); CosmeticManager.rebuildTextReplacer(); }));
@@ -662,9 +694,6 @@ public class CardVaGuiScreen extends Screen {
         visGroup.addChild(new ToggleCard("Cosmetics", "Hide All Hypixel Ranks", "Locally hides Hypixel rank tags for everyone",
                 () -> CosmeticManager.hideAllHypixelRanks, v -> { CosmeticManager.hideAllHypixelRanks = v; markConfigDirty(); CosmeticManager.rebuildTextReplacer(); })
                 .withReset(() -> { CosmeticManager.hideAllHypixelRanks = false; markConfigDirty(); CosmeticManager.rebuildTextReplacer(); }));
-        visGroup.addChild(new ToggleCard("Cosmetics", "Notify Lobby Edits", "Alerts in chat when a lobby player updates cosmetics",
-                () -> CosmeticManager.notifyChanges, v -> { CosmeticManager.notifyChanges = v; markConfigDirty(); })
-                .withReset(() -> { CosmeticManager.notifyChanges = true; markConfigDirty(); }));
         mainItems.add(visGroup);
 
         // ---------- ADDONS ----------
@@ -859,7 +888,7 @@ public class CardVaGuiScreen extends Screen {
         int brandMaxW = sidebarW - 52;
         drawUiText(ctx, ellipsize("LiveVA", brandMaxW, true), iconX + 34, winY + 11,
                 withAlpha(pText, (int) (255 * alphaMul)), true, true);
-        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "by LiveBhai", brandMaxW, false), iconX + 34, winY + 23,
+        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "LiveVA Studio", brandMaxW, false), iconX + 34, winY + 23,
                 withAlpha(pMuted, (int) (235 * alphaMul)), false, true);
 
         // Category List
@@ -937,7 +966,7 @@ public class CardVaGuiScreen extends Screen {
     private void renderBottomStatusBar(GuiGraphicsExtractor ctx, int footerY, float alphaMul) {
         int themeIdx = Math.max(0, Math.min(CARD_THEMES.length - 1, LiveModClient.cardGuiTheme));
         int fontIdx = Math.max(0, Math.min(FONT_NAMES.length - 1, LiveModClient.cardGuiFont));
-        String left = "LiveVA v26.0.4  •  " + CARD_THEMES[themeIdx] + "  •  " + FONT_NAMES[fontIdx];
+        String left = "LiveVA v26.0.5  •  " + CARD_THEMES[themeIdx] + "  •  " + FONT_NAMES[fontIdx];
         String right = "Right-click card to reset  •  ESC to close";
         int rw = uiWidth(right, false);
         int maxLeft = Math.max(80, winW - rw - 36);
@@ -1403,6 +1432,10 @@ public class CardVaGuiScreen extends Screen {
         return super.charTyped(event);
     }
 
+    public boolean capturesInput() {
+        return focusedBox != null;
+    }
+
     private void setFocusedBox(TextBoxState box) {
         if (focusedBox != null && focusedBox != box) {
             focusedBox.commit();
@@ -1410,6 +1443,7 @@ public class CardVaGuiScreen extends Screen {
         focusedBox = box;
         if (this.minecraft != null) {
             this.minecraft.onTextInputFocusChange(this, box != null);
+            VersionCompat.setTextInputActive(this.minecraft, this, box != null);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.herovilleger.liveva;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
@@ -31,5 +32,12 @@ public final class VersionCompat {
             int tintColor,
             int outlineColor) {
         collector.submitModel(model, state, poseStack, renderType, light, overlay, tintColor, null, outlineColor, null);
+    }
+
+    public static void setTextInputActive(Minecraft mc, Object owner, boolean active) {
+        // MC 26.2 (GLFW) delivers charTyped events without TextInputManager
+    }
+
+    public static void stopTextInput(Minecraft mc, Object owner) {
     }
 }
