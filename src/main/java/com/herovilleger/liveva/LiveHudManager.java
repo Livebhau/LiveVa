@@ -30,7 +30,7 @@ public final class LiveHudManager {
             .getConfigDir()
             .resolve("liveva_hud.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final long RNG_HUD_DURATION_MS = 12_000L;
+    private static final long RNG_HUD_DURATION_MS = 5_000L;
 
     public static final class HudWidget {
         public final String id;
@@ -144,16 +144,16 @@ public final class LiveHudManager {
         ctx.pose().translate(w.x, w.y);
         ctx.pose().scale(s, s);
 
-        boolean isRng = "rng_profit".equals(w.id);
-        int bg = w.enabled ? 0xD60B121E : 0x881A1018;
-        int accent = highlighted ? 0xFF00FFAA : (w.enabled ? (isRng ? 0xFFFACC15 : 0xFF38BDF8) : 0xFFEF4444);
-        int border = highlighted ? 0xFF00FFAA : 0xFF1E293B;
-
-        ctx.fill(0, 0, boxW, boxH, bg);
-        ctx.fill(0, 0, 2, boxH, accent);
-        ctx.fill(0, 0, boxW, 1, highlighted ? 0xFF00FFAA : (isRng ? 0x66FACC15 : 0x5538BDF8));
-        ctx.fill(0, boxH - 1, boxW, boxH, border);
-        ctx.fill(boxW - 1, 0, boxW, boxH, border);
+        if (editorPreview) {
+            boolean isRng = "rng_profit".equals(w.id);
+            int bg = highlighted ? 0x3300FFAA : (w.enabled ? 0x22000000 : 0x44331018);
+            int border = highlighted ? 0xFF00FFAA : (w.enabled ? (isRng ? 0x88FACC15 : 0x8838BDF8) : 0xAAEF4444);
+            ctx.fill(0, 0, boxW, boxH, bg);
+            ctx.fill(0, 0, boxW, 1, border);
+            ctx.fill(0, boxH - 1, boxW, boxH, border);
+            ctx.fill(0, 0, 1, boxH, border);
+            ctx.fill(boxW - 1, 0, boxW, boxH, border);
+        }
 
         int ty = padY;
         for (String line : lines) {
