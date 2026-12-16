@@ -2982,7 +2982,7 @@ public class LiveModClient implements ClientModInitializer {
 
             String sbId = getSkyblockItemId(stack);
 
-            // Skyblocker Worthless Items & Books check (0 value)
+            // Worthless Items & Books check (0 value)
             if (WORTHLESS_ITEMS.contains(sbId) || isWorthlessItem(cleanName)) {
                 continue;
             }
@@ -3037,7 +3037,7 @@ public class LiveModClient implements ClientModInitializer {
                 String bookApiId = sbId.startsWith("ENCHANTMENT_") ? sbId
                         : bookLoreToApiId(extractEnchantName(bookLore));
                 if (WORTHLESS_ITEMS.contains(bookApiId)) {
-                    continue; // 0 value book from Skyblocker list
+                    continue; // 0 value book
                 }
                 long bookPrice = 0L;
                 if (livePrices.containsKey(bookApiId)) {
@@ -4527,7 +4527,7 @@ public class LiveModClient implements ClientModInitializer {
                     () -> classFromFlask(cleanMember, cleanUuid),
                     () -> classFromEliteDirect(cleanMember, cleanUuid),
                     () -> classFromLiveVaMe(cleanMember),
-                    () -> classFromOdin(cleanUuid));
+                    () -> classFromCachedProfile(cleanUuid));
             java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(sources.size());
 
             for (java.util.function.Supplier<String> src : sources) {
@@ -4576,7 +4576,7 @@ public class LiveModClient implements ClientModInitializer {
     }
 
     /** Source D: Cached profile lookup only. */
-    private static String classFromOdin(String cleanUuid) {
+    private static String classFromCachedProfile(String cleanUuid) {
         if (cleanUuid == null || cleanUuid.isEmpty())
             return null;
         try {
