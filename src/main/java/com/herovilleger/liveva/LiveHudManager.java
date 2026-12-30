@@ -31,6 +31,7 @@ public final class LiveHudManager {
             .resolve("liveva_hud.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final long RNG_HUD_DURATION_MS = 5_000L;
+    private static final long PRICE_WATCH_HUD_DURATION_MS = 7_500L;
 
     public static final class HudWidget {
         public final String id;
@@ -76,9 +77,16 @@ public final class LiveHudManager {
     private static volatile String activeRngProfit = "";
     private static volatile long activeRngExpiresAtMs = 0L;
 
+    // Live Price Watchdog Alert HUD state
+    private static volatile String activeWatchTitle = "";
+    private static volatile String activeWatchItem = "";
+    private static volatile String activeWatchTarget = "";
+    private static volatile long activeWatchExpiresAtMs = 0L;
+
     static {
         WIDGETS.put("downtime", new HudWidget("downtime", "Downtime (!dt) Queue", 8, 8, true));
         WIDGETS.put("rng_profit", new HudWidget("rng_profit", "Dungeon RNG & Profit Alert", 8, 44, true));
+        WIDGETS.put("price_watch", new HudWidget("price_watch", "Price Watchdog Alert", 8, 104, true));
     }
 
     private LiveHudManager() {}
@@ -96,6 +104,13 @@ public final class LiveHudManager {
         activeRngItem = itemLine != null ? itemLine : "";
         activeRngProfit = profitLine != null ? profitLine : "";
         activeRngExpiresAtMs = System.currentTimeMillis() + RNG_HUD_DURATION_MS;
+    }
+
+    public static void triggerPriceWatchHud(String itemName, String currentPriceStr, String operator, String targetPriceStr) {
+        activeWatchTitle = "§6§l★ PRICE ALERT ★";
+        activeWatchItem = "§b" + (itemName != null ? itemName : "Item") + " §7➔ §a§l" + (currentPriceStr != null ? currentPriceStr : "?");
+        activeWatchTarget = "§7Target: §e" + (operator != null ? operator : "<=") + " " + (targetPriceStr != null ? targetPriceStr : "");
+        activeWatchExpiresAtMs = System.currentTimeMillis() + PRICE_WATCH_HUD_DURATION_MS;
     }
 
     public static void init() {
@@ -146,13 +161,20 @@ public final class LiveHudManager {
 
         if (editorPreview) {
             boolean isRng = "rng_profit".equals(w.id);
+            boolean isWatch = "price_watch".equals(w.id);
             int bg = highlighted ? 0x3300FFAA : (w.enabled ? 0x22000000 : 0x44331018);
-            int border = highlighted ? 0xFF00FFAA : (w.enabled ? (isRng ? 0x88FACC15 : 0x8838BDF8) : 0xAAEF4444);
+            int border = highlighted ? 0xFF00FFAA : (w.enabled ? (isRng ? 0x88FACC15 : (isWatch ? 0x8834D399 : 0x8838BDF8)) : 0xAAEF4444);
             ctx.fill(0, 0, boxW, boxH, bg);
             ctx.fill(0, 0, boxW, 1, border);
             ctx.fill(0, boxH - 1, boxW, boxH, border);
             ctx.fill(0, 0, 1, boxH, border);
             ctx.fill(boxW - 1, 0, boxW, boxH, border);
+        } else if ("price_watch".equals(w.id)) {
+            // Clean compact glass backdrop + accent bar when Price Watch Alert fires live
+            ctx.fill(0, 0, boxW, boxH, 0xB807131B);
+            ctx.fill(0, 0, 2, boxH, 0xFFFBBF24);
+            ctx.fill(2, 0, boxW, 1, 0x5534D399);
+            ctx.fill(2, boxH - 1, boxW, boxH, 0x551E5A6E);
         }
 
         int ty = padY;
@@ -188,6 +210,18 @@ public final class LiveHudManager {
                     lines.add("§6§l★ RNG DROP! ★ §7[Bedrock Chest]");
                     lines.add("§bNecron's Handle (750M)");
                     lines.add("§7Profit: §a+715M coins");
+                }
+            }
+            case "price_watch" -> {
+                long now = System.currentTimeMillis();
+                if (now < activeWatchExpiresAtMs && !activeWatchTitle.isEmpty()) {
+                    lines.add(activeWatchTitle);
+                    if (!activeWatchItem.isEmpty()) lines.add(activeWatchItem);
+                    if (!activeWatchTarget.isEmpty()) lines.add(activeWatchTarget);
+                } else if (editorPreview) {
+                    lines.add("§6§l★ PRICE ALERT ★ §8(Preview)");
+                    lines.add("§bRecombobulator 3000 §7➔ §a§l8.15M");
+                    lines.add("§7Target: §e<= 8.20M");
                 }
             }
         }

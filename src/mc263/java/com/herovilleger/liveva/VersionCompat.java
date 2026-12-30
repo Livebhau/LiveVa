@@ -21,6 +21,12 @@ public final class VersionCompat {
         Blaze3D.openPath(folder.toPath());
     }
 
+    public static void openUrl(String url) {
+        try {
+            Blaze3D.openUri(java.net.URI.create(url));
+        } catch (Throwable ignored) {}
+    }
+
     public static void submitModel(
             SubmitNodeCollector collector,
             Model<AvatarRenderState> model,

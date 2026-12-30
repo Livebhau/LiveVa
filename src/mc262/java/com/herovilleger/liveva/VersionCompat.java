@@ -21,6 +21,12 @@ public final class VersionCompat {
         Util.getPlatform().openFile(folder);
     }
 
+    public static void openUrl(String url) {
+        try {
+            Util.getPlatform().openUri(java.net.URI.create(url));
+        } catch (Throwable ignored) {}
+    }
+
     public static void submitModel(
             SubmitNodeCollector collector,
             Model<AvatarRenderState> model,

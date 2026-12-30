@@ -13,8 +13,10 @@ public class CosmeticData {
     public int haloColor = 0xFF00E5FF; // ARGB Cyan default
     public boolean showWings = false;
     public float wingsScale = 1.0f;
+    public String auraType = "";
     public String badgeText = "";
     public String nameColor = "";
+    public String shadowColor = "";
     public String customName = "";
     public boolean nameBold = false;
     public boolean nameItalic = false;
@@ -29,6 +31,7 @@ public class CosmeticData {
 
     public boolean hasNameStyle() {
         return (nameColor != null && !nameColor.isEmpty())
+                || (shadowColor != null && !shadowColor.isEmpty())
                 || (customName != null && !customName.isEmpty())
                 || nameBold
                 || nameItalic
@@ -62,8 +65,24 @@ public class CosmeticData {
             nameColor = "";
         } else {
             nameColor = nameColor.replaceAll("[\\r\\n\\s]+", "");
-            if (nameColor.length() > 48) {
-                nameColor = nameColor.substring(0, 48);
+            if (nameColor.length() > 64) {
+                nameColor = nameColor.substring(0, 64);
+            }
+        }
+        if (shadowColor == null) {
+            shadowColor = "";
+        } else {
+            shadowColor = shadowColor.replaceAll("[\\r\\n\\s]+", "");
+            if (shadowColor.length() > 64) {
+                shadowColor = shadowColor.substring(0, 64);
+            }
+        }
+        if (auraType == null) {
+            auraType = "";
+        } else {
+            auraType = auraType.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "");
+            if (auraType.length() > 20) {
+                auraType = auraType.substring(0, 20);
             }
         }
         if (customName == null) {
@@ -97,6 +116,9 @@ public class CosmeticData {
         if (showWings) {
             parts.add("Wings(" + String.format(Locale.ROOT, "%.1fx", wingsScale) + ")");
         }
+        if (auraType != null && !auraType.isEmpty()) {
+            parts.add("Aura(" + auraType + ")");
+        }
         if (hasCustomSize()) {
             String flipTag = isFlipped() ? " Flip" : "";
             parts.add("Size(" + String.format(Locale.ROOT, "%.1fx", Math.abs(sizeY)) + flipTag + ")");
@@ -106,6 +128,9 @@ public class CosmeticData {
         }
         if (nameColor != null && !nameColor.isEmpty()) {
             parts.add("Color(" + nameColor + ")");
+        }
+        if (shadowColor != null && !shadowColor.isEmpty()) {
+            parts.add("Shadow(" + shadowColor + ")");
         }
         if (customName != null && !customName.isEmpty()) {
             parts.add("SelfName(" + customName.replaceAll("&[0-9a-fk-orA-FK-OR]", "") + ")");
@@ -126,8 +151,10 @@ public class CosmeticData {
         d.haloColor = this.haloColor;
         d.showWings = this.showWings;
         d.wingsScale = this.wingsScale;
+        d.auraType = this.auraType;
         d.badgeText = this.badgeText;
         d.nameColor = this.nameColor;
+        d.shadowColor = this.shadowColor;
         d.customName = this.customName;
         d.nameBold = this.nameBold;
         d.nameItalic = this.nameItalic;

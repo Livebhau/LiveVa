@@ -22,7 +22,7 @@ public class BotCoordinator {
 
     // Reply sniffer patterns matching LiveModClient outgoing chat formats
     private static final Pattern SNIFF_CHAT_LINE = Pattern.compile(
-            "^(Guild > |Party > )?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*(.+)$",
+            "^((?:Guild|G)\\s*>+\\s*|\\[G\\]\\s*|(?:Officer|O)\\s*>+\\s*|\\[O\\]\\s*|(?:Co-op|Coop|CC)\\s*>+\\s*|\\[CC\\]\\s*|(?:Party|P)\\s*>+\\s*|\\[P\\]\\s*|(?:From|To)\\s*(?:>+\\s*)?)?[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*(.+)$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_PURSE = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+-->\\s+Purse:",
@@ -36,8 +36,26 @@ public class BotCoordinator {
     private static final Pattern SNIFF_RTCA = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+\\u27A4\\s+\\d+\\s+M7s for CA50",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_CATA = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+-->\\s+Cata\\s+[0-9.]+",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_PB = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+-->\\s+S\\+\\s+PB:",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_NW = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+)\\s+-->\\s+Networth:",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_PRICE = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?(.+?)\\s+-->\\s+Price:",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_HELP = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?(?:(?:Cmds|Commands)\\s+-->|Help\\s*\\(!?([a-zA-Z0-9_]+)\\)\\s+-->)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_MATH = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?([a-zA-Z0-9_]+),\\s+(.+?)\\s*=\\s*(?:Undefined|[-0-9.,E+x^<>\\s]+)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_CLASS_LIST = Pattern.compile(
+            "^(?:\\[LiveVA\\]\\s*)?(?:[a-zA-Z0-9_]+\\s+\\[[MHABT?]\\](?:\\s+|$)){1,6}$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_DEFAULT_BOOM = Pattern.compile(
             "^(?:\\[LiveVA\\]\\s*)?BOOM\\s+([a-zA-Z0-9_]+)\\b",
@@ -59,6 +77,8 @@ public class BotCoordinator {
 
     private static final long ANSWER_COOLDOWN_MS = 5_000L;
     private static final long PEER_TTL_MS = 15L * 60L * 1000L; // 15 mins
+    public static final long PUBLIC_PLAYER_COOLDOWN_MS = 10_000L;
+    public static final long GUILD_PLAYER_COOLDOWN_MS = 5_000L;
 
     public static class PendingTask {
         public final String cmdKey;
@@ -84,27 +104,55 @@ public class BotCoordinator {
     private static final Map<String, Long> RECENTLY_ANSWERED = new ConcurrentHashMap<>();
     // Per-(scope + commandType) active peer discovery: bucket -> (botNameLower -> lastSeenMs)
     private static final Map<String, Map<String, Long>> PEERS_BY_BUCKET = new ConcurrentHashMap<>();
+    // Per-player anti-spam command cooldowns for Public (10s) and Guild (5s); exempts self
+    private static final Map<String, Long> PLAYER_CHANNEL_COOLDOWNS = new ConcurrentHashMap<>();
     private static volatile String lastKnownLobbyId = "";
     private static volatile String cachedLobbyId = "unknown";
     private static volatile long cachedLobbyTimestamp = 0L;
     private static final long LOBBY_CACHE_TTL_MS = 1_000L;
 
     /**
-     * Resolves canonical channel type ("public", "party", "guild", or "pm").
+     * Resolves canonical channel type ("public", "party", "guild", "officer", "coop", or "pm").
+     * Handles both incoming ("From ...") and outgoing ("To ...") Hypixel private messages so DMs never leak to public chat!
      */
     public static String normalizeChannel(String rawChannel, String fullLine) {
         if (rawChannel != null && !rawChannel.trim().isEmpty()) {
             String ch = rawChannel.trim().toLowerCase(Locale.ROOT);
-            if (ch.contains("party")) return "party";
-            if (ch.contains("guild")) return "guild";
-            if (ch.contains("from")) return "pm";
+            if (ch.startsWith("party") || ch.startsWith("p ") || ch.startsWith("p>") || ch.startsWith("[p]")) return "party";
+            if (ch.startsWith("guild") || ch.startsWith("g ") || ch.startsWith("g>") || ch.startsWith("[g]")) return "guild";
+            if (ch.startsWith("officer") || ch.startsWith("o ") || ch.startsWith("o>") || ch.startsWith("[o]")) return "officer";
+            if (ch.startsWith("co-op") || ch.startsWith("coop") || ch.startsWith("cc ") || ch.startsWith("cc>") || ch.startsWith("[cc]")) return "coop";
+            if (ch.startsWith("from") || ch.startsWith("to")) return "pm";
         }
         if (fullLine != null) {
-            if (fullLine.startsWith("Party")) return "party";
-            if (fullLine.startsWith("Guild")) return "guild";
-            if (fullLine.startsWith("From")) return "pm";
+            String fl = fullLine.trim().toLowerCase(Locale.ROOT);
+            if (fl.startsWith("party >") || fl.startsWith("party >>") || fl.startsWith("p >") || fl.startsWith("[p] ")) return "party";
+            if (fl.startsWith("guild >") || fl.startsWith("guild >>") || fl.startsWith("g >") || fl.startsWith("[g] ")) return "guild";
+            if (fl.startsWith("officer >") || fl.startsWith("officer >>") || fl.startsWith("o >") || fl.startsWith("[o] ")) return "officer";
+            if (fl.startsWith("co-op >") || fl.startsWith("coop >") || fl.startsWith("cc >") || fl.startsWith("[cc] ")) return "coop";
+            if (fl.startsWith("from ") || fl.startsWith("from>") || fl.startsWith("to ") || fl.startsWith("to>")) return "pm";
         }
         return "public";
+    }
+
+    public static boolean isOutgoingPm(String rawChannel, String fullLine) {
+        if (rawChannel != null && rawChannel.trim().toLowerCase(Locale.ROOT).startsWith("to")) {
+            return true;
+        }
+        if (fullLine != null) {
+            String fl = fullLine.trim().toLowerCase(Locale.ROOT);
+            return fl.startsWith("to ") || fl.startsWith("to>");
+        }
+        return false;
+    }
+
+    public static String resolveReplyCommandPrefix(String channelType, String sender) {
+        if ("guild".equals(channelType)) return "gc ";
+        if ("officer".equals(channelType)) return "oc ";
+        if ("coop".equals(channelType)) return "cc ";
+        if ("party".equals(channelType)) return "pc ";
+        if ("pm".equals(channelType)) return "msg " + sender + " ";
+        return "ac ";
     }
 
     /**
@@ -123,6 +171,43 @@ public class BotCoordinator {
 
     public static void clearPartyPeers() {
         PEERS_BY_BUCKET.keySet().removeIf(k -> k.startsWith("party:"));
+        cancelAllPendingWelcomes();
+    }
+
+    /**
+     * Immediately cancels any pending auto-welcome for a player who left or was kicked from the party.
+     */
+    public static void cancelPendingWelcome(String playerName) {
+        if (playerName == null || playerName.trim().isEmpty()) return;
+        String clean = sanitizeSegment(playerName);
+        String exactKey = buildCmdKey("party", "system", "welcome", clean);
+        String wildKey = wildcardKey("party", "welcome", clean);
+        if (exactKey != null) {
+            PendingTask t = PENDING_TASKS.remove(exactKey);
+            if (t != null) t.cancel();
+            RECENTLY_ANSWERED.put(exactKey, System.currentTimeMillis());
+        }
+        RECENTLY_ANSWERED.put(wildKey, System.currentTimeMillis());
+        for (Map.Entry<String, PendingTask> e : PENDING_TASKS.entrySet()) {
+            String k = e.getKey();
+            if (k != null && k.startsWith("party:") && k.endsWith(":welcome:" + clean)) {
+                e.getValue().cancel();
+                PENDING_TASKS.remove(k);
+            }
+        }
+    }
+
+    /**
+     * Cancels all pending auto-welcome tasks (e.g. when party is disbanded or local player leaves/gets kicked).
+     */
+    public static void cancelAllPendingWelcomes() {
+        for (Map.Entry<String, PendingTask> e : PENDING_TASKS.entrySet()) {
+            String k = e.getKey();
+            if (k != null && k.contains(":welcome:")) {
+                e.getValue().cancel();
+                PENDING_TASKS.remove(k);
+            }
+        }
     }
 
     /**
@@ -239,15 +324,15 @@ public class BotCoordinator {
     }
 
     /**
-     * Scope ID: "public:<serverOrArea>", "party", "guild", or null for "pm".
+     * Scope ID: "public:<serverOrArea>", "party", "guild", "officer", "coop", or null for "pm".
      */
     public static String buildScopeId(Minecraft client, String channelType) {
-        return switch (channelType) {
-            case "public" -> "public:" + getCurrentLobbyId(client);
-            case "party" -> "party";
-            case "guild" -> "guild";
-            default -> null; // PMs are never shared and always reply
-        };
+        if ("public".equals(channelType)) return "public:" + getCurrentLobbyId(client);
+        if ("party".equals(channelType)) return "party";
+        if ("guild".equals(channelType)) return "guild";
+        if ("officer".equals(channelType)) return "officer";
+        if ("coop".equals(channelType)) return "coop";
+        return null; // PMs are never shared and always reply
     }
 
     /**
@@ -315,9 +400,29 @@ public class BotCoordinator {
         } else if ((m = SNIFF_RTCA.matcher(body)).find()) {
             matchedCmdType = "rtca";
             matchedTarget = m.group(1);
+        } else if ((m = SNIFF_CATA.matcher(body)).find()) {
+            matchedCmdType = "cata";
+            matchedTarget = m.group(1);
+        } else if ((m = SNIFF_PB.matcher(body)).find()) {
+            matchedCmdType = "pb";
+            matchedTarget = m.group(1);
+        } else if ((m = SNIFF_NW.matcher(body)).find()) {
+            matchedCmdType = "nw";
+            matchedTarget = m.group(1);
+        } else if ((m = SNIFF_PRICE.matcher(body)).find()) {
+            matchedCmdType = "price";
+            matchedTarget = normalizePriceKey(m.group(1));
+        } else if ((m = SNIFF_HELP.matcher(body)).find()) {
+            matchedCmdType = "help";
+            matchedTarget = (m.group(1) != null && !m.group(1).isEmpty())
+                    ? m.group(1).toLowerCase(Locale.ROOT)
+                    : "all";
         } else if ((m = SNIFF_MATH.matcher(body)).find()) {
             matchedCmdType = "math";
             matchedTarget = m.group(1) + "_" + m.group(2).replaceAll("\\s+", "");
+        } else if (SNIFF_CLASS_LIST.matcher(body).matches()) {
+            matchedCmdType = "class";
+            matchedTarget = "party";
         } else if ((m = SNIFF_DEFAULT_BOOM.matcher(body)).find()) {
             matchedCmdType = "death";
             matchedTarget = m.group(1);
@@ -396,10 +501,17 @@ public class BotCoordinator {
                 .put(playerName.toLowerCase(Locale.ROOT), System.currentTimeMillis());
     }
 
+    public static String normalizePriceKey(String raw) {
+        if (raw == null) return "";
+        return raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
+    }
+
     private static void cancelMatchingPending(String scopeId, String cmdType, String target) {
         if (scopeId == null || target == null) return;
         String suffix = ":" + sanitizeSegment(cmdType) + ":" + sanitizeSegment(target);
+        String cmdSegment = ":" + sanitizeSegment(cmdType) + ":";
         long now = System.currentTimeMillis();
+        boolean matchedExact = false;
 
         for (Map.Entry<String, PendingTask> entry : PENDING_TASKS.entrySet()) {
             String key = entry.getKey();
@@ -407,6 +519,26 @@ public class BotCoordinator {
                 entry.getValue().cancel();
                 PENDING_TASKS.remove(key);
                 RECENTLY_ANSWERED.put(key, now);
+                matchedExact = true;
+            }
+        }
+        // Fallback for !price fuzzy/alias queries where raw query differed from resolved Display Name
+        if (!matchedExact && "price".equalsIgnoreCase(cmdType)) {
+            PendingTask singleMatch = null;
+            String singleKey = null;
+            int count = 0;
+            for (Map.Entry<String, PendingTask> entry : PENDING_TASKS.entrySet()) {
+                String key = entry.getKey();
+                if (key.startsWith(scopeId + ":") && key.contains(cmdSegment)) {
+                    singleMatch = entry.getValue();
+                    singleKey = key;
+                    count++;
+                }
+            }
+            if (count == 1 && singleMatch != null && singleKey != null) {
+                singleMatch.cancel();
+                PENDING_TASKS.remove(singleKey);
+                RECENTLY_ANSWERED.put(singleKey, now);
             }
         }
         RECENTLY_ANSWERED.put(wildcardKey(scopeId, cmdType, target), now);
@@ -459,9 +591,12 @@ public class BotCoordinator {
             return 0L;
         }
 
-        boolean isInstantLocalCmd = "welcome".equalsIgnoreCase(cmdType)
+        boolean isWelcomeCmd = "welcome".equalsIgnoreCase(cmdType);
+        boolean isInstantLocalCmd = isWelcomeCmd
                 || "death".equalsIgnoreCase(cmdType)
                 || "math".equalsIgnoreCase(cmdType);
+        // Welcome waits 1.4s first so insta-leavers and Auto-Kick removals cancel cleanly before any message is sent
+        long welcomeGraceMs = isWelcomeCmd ? 1400L : 0L;
 
         // 2. Rotated Leader among active peers for this specific (scope + cmdType)
         List<String> roster = getValidPeersForBucket(client, channelType, scopeId + ":" + sanitizeSegment(cmdType), myLower);
@@ -471,23 +606,23 @@ public class BotCoordinator {
             int myIdx = roster.indexOf(myLower);
             if (myIdx >= 0) {
                 int rank = (myIdx - start + n) % n;
-                if (rank == 0) return 40L;                                  // Elected Leader (instant feel)
-                if (rank == 1) return isInstantLocalCmd ? 950L : 1400L;     // Backup #1 (fast failover)
-                if (rank == 2) return isInstantLocalCmd ? 1850L : 2500L;    // Backup #2
-                return -1L;                                                 // 4th+ clients skip scheduling completely
+                if (rank == 0) return welcomeGraceMs + 40L;                                  // Elected Leader
+                if (rank == 1) return welcomeGraceMs + (isInstantLocalCmd ? 950L : 1400L);   // Backup #1
+                if (rank == 2) return welcomeGraceMs + (isInstantLocalCmd ? 1850L : 2500L);  // Backup #2
+                return -1L;                                                                   // 4th+ clients skip
             }
         }
 
         // 3. Fast solo path: if no other LiveVA peer is in this public lobby, reply immediately
         if ("public".equals(channelType) && !com.herovilleger.liveva.cosmetics.CosmeticManager.hasOtherLiveVaUserInTab(client)) {
-            return 40L;
+            return welcomeGraceMs + 40L;
         }
 
         // 4. Compact unknown-peer stagger: 4 deterministic slots (60ms, 380ms, 700ms, 1020ms + 0..35ms jitter)
         // Fast (~0.06s - 1.05s) while 320ms gap + chat sniffer + backend claim_key still prevents duplicate spam.
         int slot = ((myLower + "|" + cmdKey).hashCode() & 0x7fffffff) % 4;
         int jitter = ThreadLocalRandom.current().nextInt(35);
-        return 60L + (slot * 320L) + jitter;
+        return welcomeGraceMs + 60L + (slot * 320L) + jitter;
     }
 
     private static List<String> getValidPeersForBucket(Minecraft client, String channelType, String bucket, String myLower) {
@@ -521,8 +656,67 @@ public class BotCoordinator {
     }
 
     /**
+     * Returns true if sender has NO cooldown (mod user themselves or system events).
+     */
+    public static boolean isCooldownExempt(Minecraft client, String sender) {
+        if (sender == null || sender.isEmpty() || "system".equalsIgnoreCase(sender)) return true;
+        if (client != null) {
+            if (client.player != null && sender.equalsIgnoreCase(client.player.getName().getString())) {
+                return true;
+            }
+            try {
+                if (client.getUser() != null && client.getUser().getName() != null
+                        && sender.equalsIgnoreCase(client.getUser().getName())) {
+                    return true;
+                }
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    /**
+     * Enforces per-player command cooldowns:
+     * - Public chat ("public"): 10s per player
+     * - Guild / Officer chat ("guild", "officer"): 5s per player
+     * - Party / Co-op / PM: no cooldown
+     * - Mod user themselves: no cooldown
+     * Returns true if allowed to execute, false if silently throttled.
+     */
+    public static boolean tryConsumePlayerCooldown(Minecraft client, String channelType, String sender) {
+        long cooldownMs;
+        String bucket;
+        if ("public".equals(channelType)) {
+            cooldownMs = PUBLIC_PLAYER_COOLDOWN_MS;
+            bucket = "public";
+        } else if ("guild".equals(channelType) || "officer".equals(channelType)) {
+            cooldownMs = GUILD_PLAYER_COOLDOWN_MS;
+            bucket = "guild";
+        } else {
+            return true;
+        }
+        if (isCooldownExempt(client, sender)) {
+            return true;
+        }
+
+        long now = System.currentTimeMillis();
+        if (PLAYER_CHANNEL_COOLDOWNS.size() > 256) {
+            PLAYER_CHANNEL_COOLDOWNS.entrySet().removeIf(e -> now - e.getValue() > 60_000L);
+        }
+        String key = bucket + ":" + sender.trim().toLowerCase(Locale.ROOT);
+        AtomicBoolean allowed = new AtomicBoolean(false);
+        PLAYER_CHANNEL_COOLDOWNS.compute(key, (k, lastMs) -> {
+            if (lastMs == null || (now - lastMs) >= cooldownMs) {
+                allowed.set(true);
+                return now;
+            }
+            return lastMs;
+        });
+        return allowed.get();
+    }
+
+    /**
      * Schedules coordinated command execution:
-     * Compute Scope/Delay -> Wait -> Check #1 (Pre-API) -> Execute API/Work -> Final Check #2/3 -> Send.
+     * Per-Player Cooldown -> Compute Scope/Delay -> Wait -> Check #1 (Pre-API) -> Execute API/Work -> Final Check #2/3 -> Send.
      */
     public static void scheduleCoordinated(
             ScheduledExecutorService scheduler,
@@ -532,6 +726,10 @@ public class BotCoordinator {
             String cmdType,
             String target,
             BiConsumer<PendingTask, String> workAfterDelay) {
+
+        if (!tryConsumePlayerCooldown(client, channelType, sender)) {
+            return;
+        }
 
         String scopeId = buildScopeId(client, channelType);
         String cmdKey = buildCmdKey(scopeId, sender, cmdType, target);

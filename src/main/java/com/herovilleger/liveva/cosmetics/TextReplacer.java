@@ -48,14 +48,24 @@ public class TextReplacer {
                 String displayText = (data.customName != null && !data.customName.isEmpty())
                         ? data.customName
                         : data.ign;
-                StyledName styled = buildStyledName(displayText, data.nameColor, data.nameBold, data.nameItalic);
-                AnimatedColorSpec animSpec = null;
+                StyledName styled = buildStyledName(displayText, data.nameColor, data.shadowColor, data.nameBold, data.nameItalic);
+                AnimatedColorSpec fgAnim = null;
                 if (!containsLegacyCode(displayText) && isAnimatedColor(data.nameColor)) {
-                    int[] stops = parseColorStops(data.nameColor);
+                    ColorStop[] stops = parsePositionedStops(data.nameColor);
                     if (stops != null && stops.length > 0) {
-                        animSpec = new AnimatedColorSpec(stops);
+                        fgAnim = new AnimatedColorSpec(stops);
                     }
                 }
+                AnimatedColorSpec shadowAnim = null;
+                if (!isNoShadow(data.shadowColor) && isAnimatedColor(data.shadowColor)) {
+                    ColorStop[] shStops = parsePositionedStops(data.shadowColor);
+                    if (shStops != null && shStops.length > 0) {
+                        shadowAnim = new AnimatedColorSpec(shStops);
+                    }
+                }
+                CharAnimSpec animSpec = (fgAnim != null || shadowAnim != null)
+                        ? new CharAnimSpec(fgAnim, shadowAnim)
+                        : null;
                 entries.put(data.ign, new ReplacementSpec(styled.component, styled.legacyString, styled.modifiesFormat, data.hideRank, animSpec));
             }
         }
@@ -64,7 +74,11 @@ public class TextReplacer {
     }
 
     public static Component buildNameComponent(String displayText, String nameColor, boolean bold, boolean italic) {
-        return buildStyledName(displayText, nameColor, bold, italic).component;
+        return buildStyledName(displayText, nameColor, "", bold, italic).component;
+    }
+
+    public static Component buildNameComponent(String displayText, String nameColor, String shadowColor, boolean bold, boolean italic) {
+        return buildStyledName(displayText, nameColor, shadowColor, bold, italic).component;
     }
 
     public static String replaceString(String input) {
@@ -84,9 +98,54 @@ public class TextReplacer {
 
     // ==================== COLOR / GRADIENT / STYLE BUILDER ====================
 
-    private record ReplacementSpec(Component component, String legacyString, boolean modifiesFormat, boolean hideRank, AnimatedColorSpec animSpec) {}
+    private record ReplacementSpec(Component component, String legacyString, boolean modifiesFormat, boolean hideRank, CharAnimSpec animSpec) {}
 
     private record StyledName(Component component, String legacyString, boolean modifiesFormat) {}
+
+    public static boolean isNoShadow(String raw) {
+        if (raw == null) return false;
+        String base = stripAnimPrefix(raw).trim().toLowerCase(Locale.ROOT);
+        return "none".equals(base) || "noshadow".equals(base) || "no_shadow".equals(base)
+                || "no-shadow".equals(base) || "transparent".equals(base) || "flat".equals(base);
+    }
+
+    public static boolean isAutoShadow(String raw) {
+        if (raw == null) return true;
+        String base = stripAnimPrefix(raw).trim().toLowerCase(Locale.ROOT);
+        return base.isEmpty() || "auto".equals(base) || "off".equals(base)
+                || "default".equals(base) || "clear".equals(base) || "reset".equals(base);
+    }
+
+    public static String setAnimatedShadow(String raw, boolean animated) {
+        if (!animated) {
+            if (isNoShadow(raw)) return "none";
+            if (isAutoShadow(raw)) return "";
+            return stripAnimPrefix(raw);
+        }
+        if (isNoShadow(raw) || isAutoShadow(raw)) {
+            return "anim:rainbow";
+        }
+        return setAnimatedColor(raw, true);
+    }
+
+    public static String toggleAnimatedShadow(String raw) {
+        return setAnimatedShadow(raw, !isAnimatedColor(raw));
+    }
+
+    public static int samplePreviewSwatchArgb(String raw, int emptyFallbackArgb) {
+        if (raw == null || raw.trim().isEmpty() || isNoShadow(raw) || isAutoShadow(raw)) {
+            return emptyFallbackArgb;
+        }
+        ColorStop[] stops = parsePositionedStops(raw);
+        if (stops == null || stops.length == 0) {
+            return emptyFallbackArgb;
+        }
+        if (isAnimatedColor(raw)) {
+            ColorStop[] loop = buildLoopStops(stops);
+            return 0xFF000000 | (sampleGradient(loop, positiveMod(-currentAnimPhase(), 1.0f)) & 0xFFFFFF);
+        }
+        return 0xFF000000 | (stops[0].rgb & 0xFFFFFF);
+    }
 
     public static boolean isAnimatedColor(String raw) {
         if (raw == null) return false;
@@ -122,97 +181,190 @@ public class TextReplacer {
         return setAnimatedColor(raw, !isAnimatedColor(raw));
     }
 
-    private static StyledName buildStyledName(String text, String rawColor, boolean bold, boolean italic) {
+    private record ColorStop(int rgb, float pos) {}
+
+    private static StyledName buildStyledName(String text, String rawColor, String rawShadow, boolean bold, boolean italic) {
         if (text == null || text.isEmpty()) {
             return new StyledName(Component.empty(), "", false);
         }
         if (containsLegacyCode(text)) {
-            return parseAmpersandStyledName(text, bold, italic);
+            return parseAmpersandStyledName(text, rawShadow, bold, italic);
         }
+        boolean noShadow = isNoShadow(rawShadow);
+        ColorStop[] shadowStops = (noShadow || isAutoShadow(rawShadow)) ? null : parsePositionedStops(rawShadow);
+        boolean hasShadowStops = shadowStops != null && shadowStops.length > 0;
+        boolean shadowAnimated = hasShadowStops && isAnimatedColor(rawShadow);
+
         Style fmtStyle = Style.EMPTY
                 .withBold(bold ? Boolean.TRUE : null)
                 .withItalic(italic ? Boolean.TRUE : null);
+        if (noShadow) {
+            fmtStyle = fmtStyle.withoutShadow();
+        }
         String legacyFmt = (bold ? "§l" : "") + (italic ? "§o" : "");
         boolean hasFmt = bold || italic;
 
-        int[] stops = parseColorStops(rawColor);
-        if (stops == null || stops.length == 0) {
-            Component comp = Component.literal(text).withStyle(fmtStyle);
-            String legacy = legacyFmt + text;
-            return new StyledName(comp, legacy, hasFmt);
+        ColorStop[] stops = parsePositionedStops(rawColor);
+        boolean hasFgStops = stops != null && stops.length > 0;
+        boolean fgAnimated = hasFgStops && isAnimatedColor(rawColor);
+
+        boolean fgUniform = !hasFgStops || (!fgAnimated && stops.length == 1);
+        boolean shUniform = !hasShadowStops || (!shadowAnimated && shadowStops.length == 1);
+
+        if (fgUniform && shUniform) {
+            Style s = fmtStyle;
+            String legacyPrefix = "";
+            boolean modFmt = hasFmt;
+            if (hasFgStops) {
+                int rgb = stops[0].rgb & 0xFFFFFF;
+                s = s.withColor(rgb);
+                legacyPrefix = legacyCodeForRgb(rgb);
+                modFmt = true;
+            }
+            if (hasShadowStops) {
+                s = s.withShadowColor(0xFF000000 | (shadowStops[0].rgb & 0xFFFFFF));
+            }
+            Component comp = Component.literal(text).withStyle(s);
+            String legacy = legacyPrefix + legacyFmt + text;
+            return new StyledName(comp, legacy, modFmt);
         }
 
-        boolean animated = isAnimatedColor(rawColor);
-        if (!animated && stops.length == 1) {
-            int rgb = stops[0] & 0xFFFFFF;
-            Component comp = Component.literal(text).withStyle(fmtStyle.withColor(rgb));
-            String legacy = legacyCodeForRgb(rgb) + legacyFmt + text;
-            return new StyledName(comp, legacy, true);
-        }
-
-        int[] activeStops = animated ? buildLoopStops(stops) : stops;
-        float animPhase = animated ? currentAnimPhase() : 0f;
+        ColorStop[] activeFgStops = hasFgStops ? (fgAnimated ? buildLoopStops(stops) : stops) : null;
+        ColorStop[] activeShStops = hasShadowStops ? (shadowAnimated ? buildLoopStops(shadowStops) : shadowStops) : null;
+        float animPhase = (fgAnimated || shadowAnimated) ? currentAnimPhase() : 0f;
         int[] cps = text.codePoints().toArray();
         MutableComponent comp = Component.empty();
         int len = Math.max(1, cps.length - 1);
         for (int i = 0; i < cps.length; i++) {
-            float t = animated
-                    ? positiveMod(i * ANIM_CHAR_STEP - animPhase, 1.0f)
-                    : ((cps.length == 1) ? 0f : (float) i / len);
-            int rgb = sampleGradient(activeStops, t);
+            Style charStyle = fmtStyle;
+            if (activeFgStops != null) {
+                int rgb;
+                if (!fgAnimated && activeFgStops.length == 1) {
+                    rgb = activeFgStops[0].rgb & 0xFFFFFF;
+                } else {
+                    float t = fgAnimated
+                            ? positiveMod(i * ANIM_CHAR_STEP - animPhase, 1.0f)
+                            : ((cps.length == 1) ? 0f : (float) i / len);
+                    rgb = sampleGradient(activeFgStops, t);
+                }
+                charStyle = charStyle.withColor(rgb);
+            }
+            if (activeShStops != null) {
+                int shRgb;
+                if (!shadowAnimated && activeShStops.length == 1) {
+                    shRgb = activeShStops[0].rgb & 0xFFFFFF;
+                } else {
+                    float shT = shadowAnimated
+                            ? positiveMod(i * ANIM_CHAR_STEP - animPhase, 1.0f)
+                            : ((cps.length == 1) ? 0f : (float) i / len);
+                    shRgb = sampleGradient(activeShStops, shT);
+                }
+                charStyle = charStyle.withShadowColor(0xFF000000 | (shRgb & 0xFFFFFF));
+            }
             String ch = new String(Character.toChars(cps[i]));
-            comp.append(Component.literal(ch).withStyle(fmtStyle.withColor(rgb)));
+            comp.append(Component.literal(ch).withStyle(charStyle));
         }
-        String legacy = legacyCodeForRgb(stops[0]) + legacyFmt + text;
-        return new StyledName(comp, legacy, true);
+        String legacy = (hasFgStops ? legacyCodeForRgb(stops[0].rgb) : "") + legacyFmt + text;
+        return new StyledName(comp, legacy, hasFgStops || hasFmt);
     }
 
     public static int[] parseColorStops(String raw) {
+        ColorStop[] stops = parsePositionedStops(raw);
+        if (stops == null || stops.length == 0) return null;
+        int[] out = new int[stops.length];
+        for (int i = 0; i < stops.length; i++) out[i] = stops[i].rgb;
+        return out;
+    }
+
+    private static ColorStop[] makeEvenStops(int... rgbs) {
+        int n = rgbs.length;
+        ColorStop[] out = new ColorStop[n];
+        for (int i = 0; i < n; i++) {
+            out[i] = new ColorStop(rgbs[i] & 0xFFFFFF, n == 1 ? 0f : (float) i / (n - 1));
+        }
+        return out;
+    }
+
+    private static ColorStop[] parsePositionedStops(String raw) {
         if (raw == null || raw.isEmpty()) return null;
         String stripped = stripAnimPrefix(raw);
         String lower = stripped.trim().toLowerCase(Locale.ROOT);
-        if (lower.isEmpty() || "off".equals(lower) || "none".equals(lower) || "default".equals(lower)) {
+        if (lower.isEmpty() || "off".equals(lower) || "none".equals(lower) || "default".equals(lower)
+                || "auto".equals(lower) || "noshadow".equals(lower) || "no_shadow".equals(lower)
+                || "no-shadow".equals(lower) || "transparent".equals(lower) || "flat".equals(lower)) {
             return null;
         }
-        if ("rainbow".equals(lower)) return RAINBOW_STOPS;
-        if ("ocean".equals(lower)) return new int[]{0x00E5FF, 0x3B82F6};
-        if ("fire".equals(lower)) return new int[]{0xFF5252, 0xFFAB00};
-        if ("neon".equals(lower)) return new int[]{0xE040FB, 0xFF4081};
-        if ("gold".equals(lower)) return new int[]{0xFFD700, 0xFFF176};
-        if ("mint".equals(lower)) return new int[]{0x00E676, 0x00BFA5};
+        if ("rainbow".equals(lower)) return makeEvenStops(RAINBOW_STOPS);
+        if ("ocean".equals(lower)) return makeEvenStops(0x00E5FF, 0x3B82F6);
+        if ("fire".equals(lower)) return makeEvenStops(0xFF5252, 0xFFAB00);
+        if ("neon".equals(lower)) return makeEvenStops(0xE040FB, 0xFF4081);
+        if ("cyber".equals(lower)) return makeEvenStops(0x00E5FF, 0xFF007F);
+        if ("gold".equals(lower)) return makeEvenStops(0xFFD700, 0xFFF176);
+        if ("mint".equals(lower)) return makeEvenStops(0x00E676, 0x00BFA5);
 
         String[] tokens = lower.split("[:\\-,]");
-        List<Integer> parsed = new ArrayList<>(tokens.length);
+        List<Integer> rgbs = new ArrayList<>(tokens.length);
+        List<Float> positions = new ArrayList<>(tokens.length);
         for (String tok : tokens) {
-            Integer rgb = parseSingleHexOrName(tok.trim());
-            if (rgb != null) parsed.add(rgb);
+            String s = tok.trim();
+            if (s.isEmpty()) continue;
+            String colorPart = s;
+            Float pos = null;
+            int atIdx = s.indexOf('@');
+            if (atIdx > 0) {
+                colorPart = s.substring(0, atIdx).trim();
+                String posPart = s.substring(atIdx + 1).replace("%", "").trim();
+                try {
+                    float pct = Float.parseFloat(posPart);
+                    if (!Float.isNaN(pct) && !Float.isInfinite(pct)) {
+                        pos = Math.max(0f, Math.min(100f, pct)) / 100f;
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            Integer rgb = parseSingleHexOrName(colorPart);
+            if (rgb != null) {
+                rgbs.add(rgb & 0xFFFFFF);
+                positions.add(pos);
+            }
         }
-        if (parsed.isEmpty()) return null;
-        return parsed.stream().mapToInt(Integer::intValue).toArray();
+        int n = rgbs.size();
+        if (n == 0) return null;
+        ColorStop[] out = new ColorStop[n];
+        for (int i = 0; i < n; i++) {
+            Float p = positions.get(i);
+            float resolvedPos = (p != null) ? p : (n == 1 ? 0f : (float) i / (n - 1));
+            out[i] = new ColorStop(rgbs.get(i), resolvedPos);
+        }
+        Arrays.sort(out, Comparator.comparingDouble(cs -> cs.pos));
+        return out;
     }
 
-    private static int[] buildLoopStops(int[] stops) {
+    private static ColorStop[] buildLoopStops(ColorStop[] stops) {
         if (stops == null || stops.length == 0) return stops;
         if (stops.length == 1) {
-            int c = stops[0] & 0xFFFFFF;
+            int c = stops[0].rgb & 0xFFFFFF;
             int r = Math.min(255, ((c >> 16) & 0xFF) + 95);
             int g = Math.min(255, ((c >> 8) & 0xFF) + 95);
             int b = Math.min(255, (c & 0xFF) + 95);
             int hi = (r << 16) | (g << 8) | b;
             if (hi == c) hi = 0x999999;
-            return new int[]{c, hi, c};
+            return new ColorStop[]{new ColorStop(c, 0f), new ColorStop(hi, 0.5f), new ColorStop(c, 1f)};
         }
-        if (stops.length == 2) {
-            if (stops[0] == stops[1]) return buildLoopStops(new int[]{stops[0]});
-            return new int[]{stops[0], stops[1], stops[0]};
-        }
-        if (stops[0] == stops[stops.length - 1]) {
+        ColorStop first = stops[0];
+        ColorStop last = stops[stops.length - 1];
+        if (first.rgb == last.rgb && first.pos <= 0.01f && last.pos >= 0.99f) {
             return stops;
         }
-        int[] loop = new int[stops.length + 1];
-        System.arraycopy(stops, 0, loop, 0, stops.length);
-        loop[stops.length] = stops[0];
-        return loop;
+        List<ColorStop> loop = new ArrayList<>(stops.length + 2);
+        float scale = last.pos >= 0.94f ? 0.85f : 1.0f;
+        if (first.pos > 0.01f) {
+            loop.add(new ColorStop(first.rgb, 0f));
+        }
+        for (ColorStop s : stops) {
+            loop.add(new ColorStop(s.rgb, s.pos * scale));
+        }
+        loop.add(new ColorStop(first.rgb, 1.0f));
+        return loop.toArray(new ColorStop[0]);
     }
 
     private static float positiveMod(float val, float mod) {
@@ -236,17 +388,28 @@ public class TextReplacer {
         return null;
     }
 
-    private static int sampleGradient(int[] stops, float t) {
-        if (stops.length == 1) return stops[0];
-        float scaled = Math.max(0f, Math.min(1f, t)) * (stops.length - 1);
-        int idx = Math.min(stops.length - 2, (int) Math.floor(scaled));
-        float frac = scaled - idx;
-        int c0 = stops[idx];
-        int c1 = stops[idx + 1];
-        int r = Math.round(((c0 >> 16) & 0xFF) + (((c1 >> 16) & 0xFF) - ((c0 >> 16) & 0xFF)) * frac);
-        int g = Math.round(((c0 >> 8) & 0xFF) + (((c1 >> 8) & 0xFF) - ((c0 >> 8) & 0xFF)) * frac);
-        int b = Math.round((c0 & 0xFF) + ((c1 & 0xFF) - (c0 & 0xFF)) * frac);
-        return ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    private static int sampleGradient(ColorStop[] stops, float t) {
+        if (stops == null || stops.length == 0) return 0xFFFFFF;
+        if (stops.length == 1) return stops[0].rgb;
+        float clamped = Math.max(0f, Math.min(1f, t));
+        if (clamped <= stops[0].pos) return stops[0].rgb;
+        ColorStop last = stops[stops.length - 1];
+        if (clamped >= last.pos) return last.rgb;
+        for (int i = 0; i < stops.length - 1; i++) {
+            ColorStop a = stops[i];
+            ColorStop b = stops[i + 1];
+            if (clamped >= a.pos && clamped <= b.pos) {
+                float span = b.pos - a.pos;
+                float frac = (span <= 0.0001f) ? 0f : (clamped - a.pos) / span;
+                int c0 = a.rgb;
+                int c1 = b.rgb;
+                int r = Math.round(((c0 >> 16) & 0xFF) + (((c1 >> 16) & 0xFF) - ((c0 >> 16) & 0xFF)) * frac);
+                int g = Math.round(((c0 >> 8) & 0xFF) + (((c1 >> 8) & 0xFF) - ((c0 >> 8) & 0xFF)) * frac);
+                int bl = Math.round((c0 & 0xFF) + ((c1 & 0xFF) - (c0 & 0xFF)) * frac);
+                return ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (bl & 0xFF);
+            }
+        }
+        return last.rgb;
     }
 
     private static final int[] LEGACY_COLOR_RGB = {
@@ -313,8 +476,19 @@ public class TextReplacer {
         return s;
     }
 
-    private static StyledName parseAmpersandStyledName(String text, boolean globalBold, boolean globalItalic) {
+    private static StyledName parseAmpersandStyledName(String text, String rawShadow, boolean globalBold, boolean globalItalic) {
+        boolean noShadow = isNoShadow(rawShadow);
+        ColorStop[] shadowStops = (noShadow || isAutoShadow(rawShadow)) ? null : parsePositionedStops(rawShadow);
+        boolean hasShadowStops = shadowStops != null && shadowStops.length > 0;
+        boolean shadowAnimated = hasShadowStops && isAnimatedColor(rawShadow);
+        boolean perCharShadow = hasShadowStops && (shadowAnimated || shadowStops.length > 1);
+        Integer uniformShadowArgb = noShadow
+                ? Integer.valueOf(0)
+                : (hasShadowStops && !perCharShadow ? Integer.valueOf(0xFF000000 | (shadowStops[0].rgb & 0xFFFFFF)) : null);
+
         MutableComponent comp = Component.empty();
+        List<Integer> visCps = perCharShadow ? new ArrayList<>(text.length()) : null;
+        List<Style> visStyles = perCharShadow ? new ArrayList<>(text.length()) : null;
         StringBuilder seg = new StringBuilder();
         StringBuilder legacySb = new StringBuilder();
         if (globalBold) legacySb.append("§l");
@@ -330,8 +504,12 @@ public class TextReplacer {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if ((c == '&' || c == '§') && i + 1 < text.length() && isLegacyCodeChar(text.charAt(i + 1))) {
-                if (seg.length() > 0) {
-                    comp.append(Component.literal(seg.toString()).withStyle(makeLegacyStyle(curColor, b, it, ul, st, obf)));
+                if (seg.length() > 0 && !perCharShadow) {
+                    Style segStyle = makeLegacyStyle(curColor, b, it, ul, st, obf);
+                    if (uniformShadowArgb != null) {
+                        segStyle = (uniformShadowArgb == 0) ? segStyle.withoutShadow() : segStyle.withShadowColor(uniformShadowArgb);
+                    }
+                    comp.append(Component.literal(seg.toString()).withStyle(segStyle));
                     seg.setLength(0);
                 }
                 char code = Character.toLowerCase(text.charAt(++i));
@@ -367,12 +545,40 @@ public class TextReplacer {
                     if (globalItalic) legacySb.append("§o");
                 }
             } else {
-                seg.append(c);
                 legacySb.append(c);
+                if (perCharShadow) {
+                    int cp = c;
+                    if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+                        char low = text.charAt(++i);
+                        legacySb.append(low);
+                        cp = Character.toCodePoint(c, low);
+                    }
+                    visCps.add(cp);
+                    visStyles.add(makeLegacyStyle(curColor, b, it, ul, st, obf));
+                } else {
+                    seg.append(c);
+                }
             }
         }
-        if (seg.length() > 0) {
-            comp.append(Component.literal(seg.toString()).withStyle(makeLegacyStyle(curColor, b, it, ul, st, obf)));
+        if (perCharShadow && visCps != null && !visCps.isEmpty()) {
+            ColorStop[] activeShStops = shadowAnimated ? buildLoopStops(shadowStops) : shadowStops;
+            float animPhase = shadowAnimated ? currentAnimPhase() : 0f;
+            int n = visCps.size();
+            int len = Math.max(1, n - 1);
+            for (int k = 0; k < n; k++) {
+                float shT = shadowAnimated
+                        ? positiveMod(k * ANIM_CHAR_STEP - animPhase, 1.0f)
+                        : ((n == 1) ? 0f : (float) k / len);
+                int shRgb = sampleGradient(activeShStops, shT);
+                Style chStyle = visStyles.get(k).withShadowColor(0xFF000000 | (shRgb & 0xFFFFFF));
+                comp.append(Component.literal(new String(Character.toChars(visCps.get(k)))).withStyle(chStyle));
+            }
+        } else if (seg.length() > 0) {
+            Style segStyle = makeLegacyStyle(curColor, b, it, ul, st, obf);
+            if (uniformShadowArgb != null) {
+                segStyle = (uniformShadowArgb == 0) ? segStyle.withoutShadow() : segStyle.withShadowColor(uniformShadowArgb);
+            }
+            comp.append(Component.literal(seg.toString()).withStyle(segStyle));
         }
         return new StyledName(comp, legacySb.toString(), true);
     }
@@ -459,7 +665,7 @@ public class TextReplacer {
             }
         }
 
-        private static List<CharStyle> flattenSequence(FormattedCharSequence seq, AnimatedColorSpec animSpec) {
+        private static List<CharStyle> flattenSequence(FormattedCharSequence seq, CharAnimSpec animSpec) {
             List<CharStyle> list = new ArrayList<>();
             seq.accept((idx, style, cp) -> {
                 list.add(new CharStyle(cp, style, animSpec, list.size()));
@@ -768,7 +974,7 @@ public class TextReplacer {
 
             List<Integer> outChars = new ArrayList<>(size + 16);
             List<Style> outStyles = new ArrayList<>(size + 16);
-            List<AnimatedColorSpec> outAnims = hasAnimatedSpecs ? new ArrayList<>(size + 16) : null;
+            List<CharAnimSpec> outAnims = hasAnimatedSpecs ? new ArrayList<>(size + 16) : null;
             List<Integer> outAnimIdx = hasAnimatedSpecs ? new ArrayList<>(size + 16) : null;
             boolean anyAnimUsed = false;
 
@@ -883,7 +1089,7 @@ public class TextReplacer {
             for (int k = 0; k < finalChars.length; k++) finalChars[k] = outChars.get(k);
 
             if (anyAnimUsed && outAnims != null) {
-                final AnimatedColorSpec[] finalAnims = outAnims.toArray(new AnimatedColorSpec[0]);
+                final CharAnimSpec[] finalAnims = outAnims.toArray(new CharAnimSpec[0]);
                 final int[] finalAnimIdx = new int[outAnimIdx.size()];
                 for (int k = 0; k < finalAnimIdx.length; k++) finalAnimIdx[k] = outAnimIdx.get(k);
                 return new AnimatedSequence(finalChars, finalStyles, finalAnims, finalAnimIdx);
@@ -1075,15 +1281,17 @@ public class TextReplacer {
         }
     }
 
-    private record CharStyle(int cp, Style style, AnimatedColorSpec anim, int animIdx) {}
+    private record CharAnimSpec(AnimatedColorSpec fg, AnimatedColorSpec shadow) {}
+
+    private record CharStyle(int cp, Style style, CharAnimSpec anim, int animIdx) {}
 
     private static final class AnimatedColorSpec {
-        private record FrameColors(long bucket, TextColor[] colors) {}
+        private record FrameColors(long bucket, TextColor[] colors, int[] shadowArgbs) {}
 
-        private final int[] loopStops;
+        private final ColorStop[] loopStops;
         private volatile FrameColors frameCache;
 
-        AnimatedColorSpec(int[] rawStops) {
+        AnimatedColorSpec(ColorStop[] rawStops) {
             this.loopStops = buildLoopStops(rawStops);
         }
 
@@ -1097,16 +1305,29 @@ public class TextReplacer {
             return fc.colors[idx];
         }
 
+        int shadowArgbAt(int charIdx, long bucket) {
+            FrameColors fc = this.frameCache;
+            if (fc == null || fc.bucket != bucket) {
+                fc = computeFrame(bucket);
+                this.frameCache = fc;
+            }
+            int idx = Math.max(0, Math.min(fc.shadowArgbs.length - 1, charIdx));
+            return fc.shadowArgbs[idx];
+        }
+
         private FrameColors computeFrame(long bucket) {
             int slots = 48;
             TextColor[] arr = new TextColor[slots];
+            int[] argbArr = new int[slots];
             long timeMs = bucket * ANIM_BUCKET_MS;
             float phase = (float) (timeMs % ANIM_PERIOD_MS) / (float) ANIM_PERIOD_MS;
             for (int i = 0; i < slots; i++) {
                 float t = positiveMod(i * ANIM_CHAR_STEP - phase, 1.0f);
-                arr[i] = TextColor.fromRgb(sampleGradient(loopStops, t));
+                int rgb = sampleGradient(loopStops, t) & 0xFFFFFF;
+                arr[i] = TextColor.fromRgb(rgb);
+                argbArr[i] = 0xFF000000 | rgb;
             }
-            return new FrameColors(bucket, arr);
+            return new FrameColors(bucket, arr, argbArr);
         }
     }
 
@@ -1115,11 +1336,11 @@ public class TextReplacer {
 
         private final int[] chars;
         private final Style[] baseStyles;
-        private final AnimatedColorSpec[] anims;
+        private final CharAnimSpec[] anims;
         private final int[] animIdx;
         private volatile ResolvedStyles resolvedCache;
 
-        AnimatedSequence(int[] chars, Style[] baseStyles, AnimatedColorSpec[] anims, int[] animIdx) {
+        AnimatedSequence(int[] chars, Style[] baseStyles, CharAnimSpec[] anims, int[] animIdx) {
             this.chars = chars;
             this.baseStyles = baseStyles;
             this.anims = anims;
@@ -1133,8 +1354,18 @@ public class TextReplacer {
             if (rc == null || rc.bucket != bucket) {
                 Style[] arr = new Style[chars.length];
                 for (int j = 0; j < chars.length; j++) {
-                    AnimatedColorSpec a = anims[j];
-                    arr[j] = (a != null) ? baseStyles[j].withColor(a.colorAt(animIdx[j], bucket)) : baseStyles[j];
+                    Style s = baseStyles[j];
+                    CharAnimSpec a = anims[j];
+                    if (a != null) {
+                        int cIdx = animIdx[j];
+                        if (a.fg != null) {
+                            s = s.withColor(a.fg.colorAt(cIdx, bucket));
+                        }
+                        if (a.shadow != null) {
+                            s = s.withShadowColor(a.shadow.shadowArgbAt(cIdx, bucket));
+                        }
+                    }
+                    arr[j] = s;
                 }
                 rc = new ResolvedStyles(bucket, arr);
                 this.resolvedCache = rc;

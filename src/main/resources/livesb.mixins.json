@@ -8,7 +8,8 @@
 		"LivingEntityRendererAccessor",
 		"MixinAvatarRenderer",
 		"MixinFont",
-		"MixinPlayerTabOverlay"
+		"MixinPlayerTabOverlay",
+		"MixinPreparedTextBuilder"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -28,7 +28,7 @@ public final class DowntimeManager {
     public static volatile boolean dtPlaySound = true;
 
     private static final Pattern PARTY_DT_PATTERN = Pattern.compile(
-            "^Party > [^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*[?!](?:dt|downtime)(?:\\s+(.*))?$",
+            "^(?:(?:Party|P)\\s*>+\\s*|\\[P\\]\\s*)[^:]*?\\b([a-zA-Z0-9_]+)(?:\\s*(?:\\[[^\\]]*\\]|[^a-zA-Z0-9_:\\s]+))*\\s*:\\s*[?!](?:dt|downtime)(?:\\s+(.*))?$",
             Pattern.CASE_INSENSITIVE);
 
     private static final Map<String, String> ACTIVE_REQUESTS = new LinkedHashMap<>();

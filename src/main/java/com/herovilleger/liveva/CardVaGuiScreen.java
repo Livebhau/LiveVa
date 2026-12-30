@@ -89,7 +89,7 @@ public class CardVaGuiScreen extends Screen {
     };
 
     private static final String[] MAIN_CATEGORIES = {
-            "General", "Party & Text", "Sounds", "Dungeons", "Slayer & Brand", "Cosmetics", "Addons"
+            "General", "Commands", "Party & Text", "Sounds", "Dungeons", "Slayer & Brand", "Cosmetics", "Addons"
     };
     private static final String[] HUB_CATEGORIES = {
             "GUI & Visual"
@@ -309,6 +309,8 @@ public class CardVaGuiScreen extends Screen {
 
         // ---------- GENERAL ----------
         mainItems.add(new SectionPill("General", "CORE UTILITIES"));
+        mainItems.add(new ButtonCard("General", "Next-Gen Studio (/va new)", "Try the new Bento Grid, Ctrl+K Spotlight & Sticky 3D Cosmetics Dock GUI",
+                "TRY /VA NEW", () -> startCloseTo(new NextGenVaGuiScreen())));
         mainItems.add(new ButtonCard("General", "Cosmetics Studio", "Open your free 3D Cosmetics, animated gradients & self-alias editor",
                 "OPEN", () -> {
                     saveCurrentTabScroll();
@@ -338,57 +340,109 @@ public class CardVaGuiScreen extends Screen {
                 .withReset(() -> { ModrinthUpdateChecker.checkUpdatesEnabled = true; markConfigDirty(); }));
         mainItems.add(new ButtonCard("General", "Check Modrinth Updates Now", "Immediately checks Modrinth for a newer LiveVA version",
                 "CHECK", ModrinthUpdateChecker::checkManualAsync));
+        mainItems.add(new ButtonCard("General", "LiveVA Public Build", "Remote web sync is disabled in the open-source repository build",
+                "INFO", () -> {
+                    if (minecraft != null && minecraft.player != null) {
+                        minecraft.player.sendSystemMessage(Component.literal("§7[LiveVA] Local-only public build — external links disabled."));
+                    }
+                }));
         mainItems.add(new ToggleCard("General", "AFK Auto-Reply", "Automatically replies with your AFK message when mentioned or messaged",
                 () -> LiveModClient.isAfk, v -> { LiveModClient.isAfk = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.isAfk = false; markConfigDirty(); }));
-        mainItems.add(new ToggleCard("General", "!who Auto-Reply", "Responds to !who commands in chat with your configured template",
-                () -> LiveModClient.whoCommand, v -> { LiveModClient.whoCommand = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.whoCommand = true; markConfigDirty(); }));
+        // ---------- COMMANDS ----------
+        mainItems.add(new SectionPill("Commands", "ALL COMMANDS — 1-CLICK CHANNELS (P • G • PUB • DM)"));
+        mainItems.add(new CommandRowCard("Commands", "All Commands (Master)", "1-click Party, Guild, Public, or Private DM toggle for all commands below",
+                null, null,
+                LiveModClient::isAllCmdsPartyOn, v -> { LiveModClient.setAllCmdsParty(v); markConfigDirty(); },
+                LiveModClient::isAllCmdsGuildOn, v -> { LiveModClient.setAllCmdsGuild(v); markConfigDirty(); },
+                LiveModClient::isAllCmdsPublicOn, v -> { LiveModClient.setAllCmdsPublic(v); markConfigDirty(); },
+                LiveModClient::isAllCmdsDmOn, v -> { LiveModClient.setAllCmdsDm(v); markConfigDirty(); })
+                .withReset(() -> {
+                    LiveModClient.setAllCmdsParty(true);
+                    LiveModClient.setAllCmdsGuild(false);
+                    LiveModClient.setAllCmdsPublic(false);
+                    LiveModClient.setAllCmdsDm(true);
+                    markConfigDirty();
+                }));
 
-        GroupCard chatCmds = new GroupCard("General", "Chat Commands", "Configure !math, ?power, !coins, and !bank chat channels");
-        chatCmds.addChild(new ToggleCard("General", "Math Bot (!math)", "Automatically evaluates !math expressions in chat",
-                () -> LiveModClient.mathBot, v -> { LiveModClient.mathBot = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.mathBot = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!math Public Chat", "Allow Math Bot to answer in Public lobby chat",
-                () -> LiveModClient.mathPublic, v -> { LiveModClient.mathPublic = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.mathPublic = false; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "?power Command", "Looks up Magical Power, Stone & Tunings",
-                () -> LiveModClient.powerCommand, v -> { LiveModClient.powerCommand = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.powerCommand = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "?power Guild", "Enable ?power in Guild chat",
-                () -> LiveModClient.powerGuild, v -> { LiveModClient.powerGuild = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.powerGuild = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "?power Party", "Enable ?power in Party chat",
-                () -> LiveModClient.powerParty, v -> { LiveModClient.powerParty = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.powerParty = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "?power Public", "Enable ?power in Public lobby chat",
-                () -> LiveModClient.powerPublic, v -> { LiveModClient.powerPublic = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.powerPublic = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!coins Command", "Shows purse coin balance with anti-spam sync",
-                () -> LiveModClient.coinsCommand, v -> { LiveModClient.coinsCommand = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.coinsCommand = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!coins Guild", "Enable !coins in Guild chat",
-                () -> LiveModClient.coinsGuild, v -> { LiveModClient.coinsGuild = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.coinsGuild = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!coins Party", "Enable !coins in Party chat",
-                () -> LiveModClient.coinsParty, v -> { LiveModClient.coinsParty = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.coinsParty = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!coins Public", "Enable !coins in Public lobby chat",
-                () -> LiveModClient.coinsPublic, v -> { LiveModClient.coinsPublic = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.coinsPublic = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!bank Command", "Shows Co-op & Personal bank balance",
-                () -> LiveModClient.bankCommand, v -> { LiveModClient.bankCommand = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.bankCommand = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!bank Guild", "Enable !bank in Guild chat",
-                () -> LiveModClient.bankGuild, v -> { LiveModClient.bankGuild = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.bankGuild = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!bank Party", "Enable !bank in Party chat",
-                () -> LiveModClient.bankParty, v -> { LiveModClient.bankParty = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.bankParty = true; markConfigDirty(); }));
-        chatCmds.addChild(new ToggleCard("General", "!bank Public", "Enable !bank in Public lobby chat",
-                () -> LiveModClient.bankPublic, v -> { LiveModClient.bankPublic = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.bankPublic = true; markConfigDirty(); }));
-        mainItems.add(chatCmds);
+        mainItems.add(new SectionPill("Commands", "PER-COMMAND CHANNELS (ON • P • G • PUB • DM)"));
+        mainItems.add(new CommandRowCard("Commands", "!math", "Evaluates math expressions in chat",
+                () -> LiveModClient.mathBot, v -> { LiveModClient.mathBot = v; markConfigDirty(); },
+                () -> LiveModClient.mathParty, v -> { LiveModClient.mathParty = v; markConfigDirty(); },
+                () -> LiveModClient.mathGuild, v -> { LiveModClient.mathGuild = v; markConfigDirty(); },
+                () -> LiveModClient.mathPublic, v -> { LiveModClient.mathPublic = v; markConfigDirty(); },
+                () -> LiveModClient.mathDm, v -> { LiveModClient.mathDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.mathBot = true; LiveModClient.mathParty = true; LiveModClient.mathGuild = false; LiveModClient.mathPublic = false; LiveModClient.mathDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "?power / !power", "Magical Power, Power Stone & Tunings",
+                () -> LiveModClient.powerCommand, v -> { LiveModClient.powerCommand = v; markConfigDirty(); },
+                () -> LiveModClient.powerParty, v -> { LiveModClient.powerParty = v; markConfigDirty(); },
+                () -> LiveModClient.powerGuild, v -> { LiveModClient.powerGuild = v; markConfigDirty(); },
+                () -> LiveModClient.powerPublic, v -> { LiveModClient.powerPublic = v; markConfigDirty(); },
+                () -> LiveModClient.powerDm, v -> { LiveModClient.powerDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.powerCommand = true; LiveModClient.powerParty = true; LiveModClient.powerGuild = false; LiveModClient.powerPublic = false; LiveModClient.powerDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!coins / !purse", "Purse coin balance with anti-spam sync",
+                () -> LiveModClient.coinsCommand, v -> { LiveModClient.coinsCommand = v; markConfigDirty(); },
+                () -> LiveModClient.coinsParty, v -> { LiveModClient.coinsParty = v; markConfigDirty(); },
+                () -> LiveModClient.coinsGuild, v -> { LiveModClient.coinsGuild = v; markConfigDirty(); },
+                () -> LiveModClient.coinsPublic, v -> { LiveModClient.coinsPublic = v; markConfigDirty(); },
+                () -> LiveModClient.coinsDm, v -> { LiveModClient.coinsDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.coinsCommand = true; LiveModClient.coinsParty = true; LiveModClient.coinsGuild = false; LiveModClient.coinsPublic = false; LiveModClient.coinsDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!bank", "Co-op & Personal bank balance",
+                () -> LiveModClient.bankCommand, v -> { LiveModClient.bankCommand = v; markConfigDirty(); },
+                () -> LiveModClient.bankParty, v -> { LiveModClient.bankParty = v; markConfigDirty(); },
+                () -> LiveModClient.bankGuild, v -> { LiveModClient.bankGuild = v; markConfigDirty(); },
+                () -> LiveModClient.bankPublic, v -> { LiveModClient.bankPublic = v; markConfigDirty(); },
+                () -> LiveModClient.bankDm, v -> { LiveModClient.bankDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.bankCommand = true; LiveModClient.bankParty = true; LiveModClient.bankGuild = false; LiveModClient.bankPublic = false; LiveModClient.bankDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!cata", "Catacombs level, class, secrets & SPR",
+                () -> LiveModClient.cataCommand, v -> { LiveModClient.cataCommand = v; markConfigDirty(); },
+                () -> LiveModClient.cataParty, v -> { LiveModClient.cataParty = v; markConfigDirty(); },
+                () -> LiveModClient.cataGuild, v -> { LiveModClient.cataGuild = v; markConfigDirty(); },
+                () -> LiveModClient.cataPublic, v -> { LiveModClient.cataPublic = v; markConfigDirty(); },
+                () -> LiveModClient.cataDm, v -> { LiveModClient.cataDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.cataCommand = true; LiveModClient.cataParty = true; LiveModClient.cataGuild = false; LiveModClient.cataPublic = false; LiveModClient.cataDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!nw / !networth", "Total & unsoulbound SkyBlock networth",
+                () -> LiveModClient.nwCommand, v -> { LiveModClient.nwCommand = v; markConfigDirty(); },
+                () -> LiveModClient.nwParty, v -> { LiveModClient.nwParty = v; markConfigDirty(); },
+                () -> LiveModClient.nwGuild, v -> { LiveModClient.nwGuild = v; markConfigDirty(); },
+                () -> LiveModClient.nwPublic, v -> { LiveModClient.nwPublic = v; markConfigDirty(); },
+                () -> LiveModClient.nwDm, v -> { LiveModClient.nwDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.nwCommand = true; LiveModClient.nwParty = true; LiveModClient.nwGuild = false; LiveModClient.nwPublic = false; LiveModClient.nwDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!price / !bz", "Live Bazaar & Lowest BIN item prices",
+                () -> LiveModClient.priceCommand, v -> { LiveModClient.priceCommand = v; markConfigDirty(); },
+                () -> LiveModClient.priceParty, v -> { LiveModClient.priceParty = v; markConfigDirty(); },
+                () -> LiveModClient.priceGuild, v -> { LiveModClient.priceGuild = v; markConfigDirty(); },
+                () -> LiveModClient.pricePublic, v -> { LiveModClient.pricePublic = v; markConfigDirty(); },
+                () -> LiveModClient.priceDm, v -> { LiveModClient.priceDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.priceCommand = true; LiveModClient.priceParty = true; LiveModClient.priceGuild = false; LiveModClient.pricePublic = false; LiveModClient.priceDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!pb", "Fastest S+ Personal Bests (M7, F7, M6, M5)",
+                () -> LiveModClient.pbCommand, v -> { LiveModClient.pbCommand = v; markConfigDirty(); },
+                () -> LiveModClient.pbParty, v -> { LiveModClient.pbParty = v; markConfigDirty(); },
+                () -> LiveModClient.pbGuild, v -> { LiveModClient.pbGuild = v; markConfigDirty(); },
+                () -> LiveModClient.pbPublic, v -> { LiveModClient.pbPublic = v; markConfigDirty(); },
+                () -> LiveModClient.pbDm, v -> { LiveModClient.pbDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.pbCommand = true; LiveModClient.pbParty = true; LiveModClient.pbGuild = false; LiveModClient.pbPublic = false; LiveModClient.pbDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!rtca / !maxclass", "M7 runs needed for Class Average 50",
+                () -> LiveModClient.maxclassCommand, v -> { LiveModClient.maxclassCommand = v; markConfigDirty(); },
+                () -> LiveModClient.rtcaParty, v -> { LiveModClient.rtcaParty = v; markConfigDirty(); },
+                () -> LiveModClient.rtcaGuild, v -> { LiveModClient.rtcaGuild = v; markConfigDirty(); },
+                () -> LiveModClient.rtcaPublic, v -> { LiveModClient.rtcaPublic = v; markConfigDirty(); },
+                () -> LiveModClient.rtcaDm, v -> { LiveModClient.rtcaDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.maxclassCommand = true; LiveModClient.rtcaParty = true; LiveModClient.rtcaGuild = false; LiveModClient.rtcaPublic = false; LiveModClient.rtcaDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!who", "Auto-reply template when someone types !who",
+                () -> LiveModClient.whoCommand, v -> { LiveModClient.whoCommand = v; markConfigDirty(); },
+                () -> LiveModClient.whoParty, v -> { LiveModClient.whoParty = v; markConfigDirty(); },
+                () -> LiveModClient.whoGuild, v -> { LiveModClient.whoGuild = v; markConfigDirty(); },
+                () -> LiveModClient.whoPublic, v -> { LiveModClient.whoPublic = v; markConfigDirty(); },
+                () -> LiveModClient.whoDm, v -> { LiveModClient.whoDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.whoCommand = true; LiveModClient.whoParty = true; LiveModClient.whoGuild = false; LiveModClient.whoPublic = false; LiveModClient.whoDm = true; markConfigDirty(); }));
+        mainItems.add(new CommandRowCard("Commands", "!help", "Compact list of enabled bot commands",
+                () -> LiveModClient.helpCommand, v -> { LiveModClient.helpCommand = v; markConfigDirty(); },
+                () -> LiveModClient.helpParty, v -> { LiveModClient.helpParty = v; markConfigDirty(); },
+                () -> LiveModClient.helpGuild, v -> { LiveModClient.helpGuild = v; markConfigDirty(); },
+                () -> LiveModClient.helpPublic, v -> { LiveModClient.helpPublic = v; markConfigDirty(); },
+                () -> LiveModClient.helpDm, v -> { LiveModClient.helpDm = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.helpCommand = true; LiveModClient.helpParty = true; LiveModClient.helpGuild = false; LiveModClient.helpPublic = false; LiveModClient.helpDm = true; markConfigDirty(); }));
 
         // ---------- PARTY & TEXT ----------
         mainItems.add(new SectionPill("Party & Text", "PARTY MANAGEMENT"));
@@ -399,16 +453,16 @@ public class CardVaGuiScreen extends Screen {
                 () -> LiveModClient.autoWelcome, v -> { LiveModClient.autoWelcome = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.autoWelcome = true; markConfigDirty(); }));
 
-        GroupCard inviteGroup = new GroupCard("Party & Text", "Party Invite Channels (!p)", "Control which chats can trigger automatic party invites");
+        GroupCard inviteGroup = new GroupCard("Party & Text", "Party Invite Channels (!p)", "Control which chats can trigger automatic party invites (DM ON by default)");
         inviteGroup.addChild(new ToggleCard("Party & Text", "Guild !p Invites", "Allow Guild chat to trigger !p invites",
                 () -> LiveModClient.guildP, v -> { LiveModClient.guildP = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.guildP = true; markConfigDirty(); }));
+                .withReset(() -> { LiveModClient.guildP = false; markConfigDirty(); }));
         inviteGroup.addChild(new ToggleCard("Party & Text", "Private !p Invites", "Allow DMs (/msg) to trigger !p invites",
                 () -> LiveModClient.privateP, v -> { LiveModClient.privateP = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.privateP = true; markConfigDirty(); }));
         inviteGroup.addChild(new ToggleCard("Party & Text", "Public !p Invites", "Allow Public chat to trigger !p invites",
                 () -> LiveModClient.publicP, v -> { LiveModClient.publicP = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.publicP = true; markConfigDirty(); }));
+                .withReset(() -> { LiveModClient.publicP = false; markConfigDirty(); }));
         mainItems.add(inviteGroup);
 
         mainItems.add(new SectionPill("Party & Text", "MESSAGE TEMPLATES"));
@@ -458,12 +512,15 @@ public class CardVaGuiScreen extends Screen {
                 () -> DowntimeManager.dtPlaySound, v -> { DowntimeManager.dtPlaySound = v; markConfigDirty(); })
                 .withReset(() -> { DowntimeManager.dtPlaySound = true; markConfigDirty(); }));
         mainItems.add(dtGroup);
+        mainItems.add(new ToggleCard("Dungeons", "Smart PF Join Card", "Shows clickable [PV] [KICK] [MSG] + Cata/SPR/MP/PB when players join PF",
+                () -> LiveModClient.pfSmartCard, v -> { LiveModClient.pfSmartCard = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.pfSmartCard = true; markConfigDirty(); }));
+        mainItems.add(new ToggleCard("Dungeons", "Trusted Friend Party Cmds", "Whitelisted friends can run !warp, !pt, !allinv, !f1-f7, !m1-m7 in Party Chat",
+                () -> LiveModClient.trustedPartyCmds, v -> { LiveModClient.trustedPartyCmds = v; markConfigDirty(); })
+                .withReset(() -> { LiveModClient.trustedPartyCmds = true; markConfigDirty(); }));
         mainItems.add(new ToggleCard("Dungeons", "Boom Death Bot", "Sends your boom message when a teammate dies in Dungeons",
                 () -> LiveModClient.deathBot, v -> { LiveModClient.deathBot = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.deathBot = true; markConfigDirty(); }));
-        mainItems.add(new ToggleCard("Dungeons", "!maxclass / !rtca", "Replies with dungeon class and M7 runs needed for CA50",
-                () -> LiveModClient.maxclassCommand, v -> { LiveModClient.maxclassCommand = v; markConfigDirty(); })
-                .withReset(() -> { LiveModClient.maxclassCommand = true; markConfigDirty(); }));
         mainItems.add(new ToggleCard("Dungeons", "Chest Profit/Loss (Local)", "Displays local SkyBlock dungeon chest profit in chat",
                 () -> LiveModClient.showChestProfit, v -> { LiveModClient.showChestProfit = v; markConfigDirty(); })
                 .withReset(() -> { LiveModClient.showChestProfit = true; markConfigDirty(); }));
@@ -480,6 +537,28 @@ public class CardVaGuiScreen extends Screen {
                 .withReset(() -> { LiveModClient.chestGuild = false; markConfigDirty(); }));
 
         // ---------- SLAYER & BRAND ----------
+        mainItems.add(new SectionPill("Slayer & Brand", "PRICE-ALERT WATCHDOG (/va watch)"));
+        GroupCard watchGroup = new GroupCard("Slayer & Brand", "Live Price Watchdog", "Alert on movable Price Watch HUD (/va hud) + Sound when BZ/AH items hit target");
+        watchGroup.addChild(new ToggleCard("Slayer & Brand", "Enable Price Watchdog", "Checks your watched items every 20s against live Bazaar & AH prices",
+                () -> PriceWatchManager.enabled, v -> { PriceWatchManager.enabled = v; markConfigDirty(); })
+                .withReset(() -> { PriceWatchManager.enabled = true; markConfigDirty(); }));
+        watchGroup.addChild(new ButtonCard("Slayer & Brand", "Move Price Watch HUD", "Drag & scale the Price Watchdog Alert overlay on your screen (/va hud)",
+                "MOVE HUD", () -> {
+                    if (minecraft != null) {
+                        minecraft.gui.setScreen(new HudEditorScreen(this));
+                    }
+                }));
+        watchGroup.addChild(new ButtonCard("Slayer & Brand", "List Watched Items", "Prints all active price alerts with live current price",
+                "LIST", () -> PriceWatchManager.printListToChat(Minecraft.getInstance(), null)));
+        watchGroup.addChild(new ButtonCard("Slayer & Brand", "Clear All Watches", "Removes every active price watch rule",
+                "CLEAR", () -> {
+                    int n = PriceWatchManager.clearAll();
+                    if (minecraft != null && minecraft.player != null) {
+                        minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Cleared §e" + n + " §aprice watch(es)."));
+                    }
+                }));
+        mainItems.add(watchGroup);
+
         mainItems.add(new SectionPill("Slayer & Brand", "SLAYER & RNG FLEX"));
         mainItems.add(new ToggleCard("Slayer & Brand", "Slayer Flex (Public)", "Flexes rare slayer drops into Public chat",
                 () -> LiveModClient.chatAll, v -> { LiveModClient.chatAll = v; markConfigDirty(); })
@@ -499,6 +578,12 @@ public class CardVaGuiScreen extends Screen {
         // ---------- COSMETICS ----------
         CosmeticData d = CosmeticManager.selfCosmetics;
         mainItems.add(new PreviewBannerCard("Cosmetics"));
+        mainItems.add(new ButtonCard("Cosmetics", "Local Cosmetics Storage",
+                "Cosmetics are saved locally in config/liveva_cosmetics.json",
+                "SAVE", () -> {
+                    cosmeticsDirty = false;
+                    CosmeticManager.saveAndSyncSelf();
+                }));
 
         mainItems.add(new SectionPill("Cosmetics", "NAME COLOR & ANIMATION"));
         mainItems.add(new DropdownCard("Cosmetics", "Name Gradient Preset", "Built-in gradient synced live to all LiveVA users",
@@ -523,10 +608,50 @@ public class CardVaGuiScreen extends Screen {
                     d.nameColor = TextReplacer.setAnimatedColor(d.nameColor, anim);
                     markCosmeticDirty();
                 }).withReset(() -> { d.nameColor = TextReplacer.setAnimatedColor(d.nameColor, false); markCosmeticDirty(); }));
-        mainItems.add(new TextCard("Cosmetics", "Custom Gradient / Hex", "Use #HEX, #HEX1:#HEX2, or anim:#00FFFF:#FFAA00:#00FFFF",
-                "anim:#00FFFF:#FFAA00:#00FFFF", 48, false,
+        mainItems.add(new TextCard("Cosmetics", "Custom Gradient / Hex", "Use #HEX, #HEX1@60:#HEX2@100, or anim:#00FFFF:#FFAA00",
+                "anim:#00FFFF:#FFAA00:#00FFFF", 64, false,
                 () -> d.nameColor, val -> { d.nameColor = val; markCosmeticDirty(); })
+                .withSwatch(() -> TextReplacer.samplePreviewSwatchArgb(d.nameColor, pBtnSurface))
                 .withReset(() -> { d.nameColor = ""; markCosmeticDirty(); }));
+
+        mainItems.add(new SectionPill("Cosmetics", "SHADOW COLOR & GLOW"));
+        mainItems.add(new DropdownCard("Cosmetics", "Shadow Color Preset", "Custom text drop-shadow synced live across Chat, Tab & NameTag",
+                CosmeticManager.SHADOW_COLOR_NAMES,
+                () -> {
+                    String raw = d.shadowColor != null ? d.shadowColor : "";
+                    if (TextReplacer.isAutoShadow(raw)) return 0;
+                    if (TextReplacer.isNoShadow(raw)) return 1;
+                    String base = TextReplacer.stripAnimPrefix(raw);
+                    for (int i = 2; i < CosmeticManager.SHADOW_COLOR_VALUES.length; i++) {
+                        if (CosmeticManager.SHADOW_COLOR_VALUES[i].equalsIgnoreCase(base)) return i;
+                    }
+                    return -1; // Shows "CUSTOM"
+                },
+                idx -> {
+                    if (idx <= 0) {
+                        d.shadowColor = "";
+                    } else if (idx == 1) {
+                        d.shadowColor = "none";
+                    } else {
+                        d.shadowColor = TextReplacer.setAnimatedShadow(
+                                CosmeticManager.SHADOW_COLOR_VALUES[idx],
+                                TextReplacer.isAnimatedColor(d.shadowColor));
+                    }
+                    markCosmeticDirty();
+                }).withReset(() -> { d.shadowColor = ""; markCosmeticDirty(); }));
+        mainItems.add(new SegmentCard("Cosmetics", "Shadow Motion", "Switch between static drop-shadow or flowing animated shadow glow",
+                "STATIC", "ANIMATED",
+                () -> TextReplacer.isAnimatedColor(d.shadowColor),
+                anim -> {
+                    d.shadowColor = TextReplacer.setAnimatedShadow(d.shadowColor, anim);
+                    markCosmeticDirty();
+                }).withReset(() -> { d.shadowColor = TextReplacer.setAnimatedShadow(d.shadowColor, false); markCosmeticDirty(); }));
+        mainItems.add(new TextCard("Cosmetics", "Custom Shadow / Hex", "Use auto, none, #HEX, #HEX1@60:#HEX2@100, or anim:#00E5FF:#FF007F",
+                "anim:#00E5FF:#FF007F", 64, false,
+                () -> d.shadowColor, val -> { d.shadowColor = val; markCosmeticDirty(); })
+                .withSwatch(() -> TextReplacer.samplePreviewSwatchArgb(d.shadowColor, pBtnSurface))
+                .withReset(() -> { d.shadowColor = ""; markCosmeticDirty(); }));
+
         mainItems.add(new TextCard("Cosmetics", "Self-Only Custom Alias", "Visible ONLY to you; friends still see your real IGN + colors",
                 "&b&lLive&6&lBhai", 48, true,
                 () -> d.customName, val -> { d.customName = val; markCosmeticDirty(); })
@@ -668,6 +793,40 @@ public class CardVaGuiScreen extends Screen {
                 () -> d.wingsScale,
                 val -> { d.wingsScale = val; d.showWings = true; markCosmeticDirty(); })
                 .withReset(() -> { d.wingsScale = 1.0f; markCosmeticDirty(); }));
+        mainItems.add(new DropdownCard("Cosmetics", "3D Particle Aura", "Free orbiting 3D particle aura synced live to all LiveVA users",
+                CosmeticManager.AURA_NAMES,
+                () -> {
+                    String cur = d.auraType != null ? d.auraType : "";
+                    for (int i = 0; i < CosmeticManager.AURA_VALUES.length; i++) {
+                        if (CosmeticManager.AURA_VALUES[i].equalsIgnoreCase(cur)) return i;
+                    }
+                    return 0;
+                },
+                idx -> {
+                    d.auraType = CosmeticManager.AURA_VALUES[Math.max(0, Math.min(CosmeticManager.AURA_VALUES.length - 1, idx))];
+                    markCosmeticDirty();
+                }).withReset(() -> { d.auraType = ""; markCosmeticDirty(); }));
+        mainItems.add(new ButtonCard("Cosmetics", "Share Cosmetic Preset Code", "Copies a 1-click LV1-... code of your exact style to clipboard",
+                "COPY CODE", () -> {
+                    String code = CosmeticManager.exportShareCode(d);
+                    if (minecraft != null && minecraft.keyboardHandler != null) {
+                        minecraft.keyboardHandler.setClipboard(code);
+                    }
+                    if (minecraft != null && minecraft.player != null) {
+                        minecraft.player.sendSystemMessage(Component.literal("§a[LiveVA] Share Code copied: §b" + code));
+                    }
+                }));
+        mainItems.add(new ButtonCard("Cosmetics", "Import Preset from Clipboard", "Applies a friend's LV1-... cosmetic preset code from your clipboard",
+                "IMPORT", () -> {
+                    String clip = (minecraft != null && minecraft.keyboardHandler != null)
+                            ? minecraft.keyboardHandler.getClipboard() : "";
+                    boolean ok = CosmeticManager.importShareCode(clip);
+                    if (minecraft != null && minecraft.player != null) {
+                        minecraft.player.sendSystemMessage(Component.literal(ok
+                                ? "§a[LiveVA] Imported & synced cosmetic preset from clipboard!"
+                                : "§c[LiveVA] Clipboard does not contain a valid LV1-... preset code."));
+                    }
+                }));
 
         GroupCard visGroup = new GroupCard("Cosmetics", "Visibility Settings", "Control which cosmetic layers render locally");
         visGroup.addChild(new ToggleCard("Cosmetics", "Enable All Cosmetics", "Master switch for all LiveVA cosmetics",
@@ -682,6 +841,9 @@ public class CardVaGuiScreen extends Screen {
         visGroup.addChild(new ToggleCard("Cosmetics", "Show Dragon Wings", "Render Ender Dragon wings on players",
                 () -> CosmeticManager.renderWings, v -> { CosmeticManager.renderWings = v; markConfigDirty(); })
                 .withReset(() -> { CosmeticManager.renderWings = true; markConfigDirty(); }));
+        visGroup.addChild(new ToggleCard("Cosmetics", "Show 3D Particle Auras", "Render orbiting 3D particle auras around LiveVA players",
+                () -> CosmeticManager.renderAuras, v -> { CosmeticManager.renderAuras = v; markConfigDirty(); })
+                .withReset(() -> { CosmeticManager.renderAuras = true; markConfigDirty(); }));
         visGroup.addChild(new ToggleCard("Cosmetics", "Show Custom Badges", "Render custom badges in Tab & NameTags",
                 () -> CosmeticManager.renderBadges, v -> { CosmeticManager.renderBadges = v; markConfigDirty(); })
                 .withReset(() -> { CosmeticManager.renderBadges = true; markConfigDirty(); }));
@@ -888,7 +1050,7 @@ public class CardVaGuiScreen extends Screen {
         int brandMaxW = sidebarW - 52;
         drawUiText(ctx, ellipsize("LiveVA", brandMaxW, true), iconX + 34, winY + 11,
                 withAlpha(pText, (int) (255 * alphaMul)), true, true);
-        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "LiveVA Studio", brandMaxW, false), iconX + 34, winY + 23,
+        drawUiText(ctx, ellipsize(hubMode ? "CONFIG HUB" : "Studio GUI", brandMaxW, false), iconX + 34, winY + 23,
                 withAlpha(pMuted, (int) (235 * alphaMul)), false, true);
 
         // Category List
@@ -966,7 +1128,7 @@ public class CardVaGuiScreen extends Screen {
     private void renderBottomStatusBar(GuiGraphicsExtractor ctx, int footerY, float alphaMul) {
         int themeIdx = Math.max(0, Math.min(CARD_THEMES.length - 1, LiveModClient.cardGuiTheme));
         int fontIdx = Math.max(0, Math.min(FONT_NAMES.length - 1, LiveModClient.cardGuiFont));
-        String left = "LiveVA v26.0.5  •  " + CARD_THEMES[themeIdx] + "  •  " + FONT_NAMES[fontIdx];
+        String left = "LiveVA v26.0.6  •  " + CARD_THEMES[themeIdx] + "  •  " + FONT_NAMES[fontIdx];
         String right = "Right-click card to reset  •  ESC to close";
         int rw = uiWidth(right, false);
         int maxLeft = Math.max(80, winW - rw - 36);
@@ -998,9 +1160,7 @@ public class CardVaGuiScreen extends Screen {
 
         drawRoundedRect(ctx, closeX, by, 22, 22, withAlpha(pBtnSurface, (int) ((closeHov ? 240 : 195) * alphaMul)), 6);
         drawRoundedHollowRect(ctx, closeX, by, 22, 22, withAlpha(closeHov ? 0xFFF43F5E : pBorder, (int) (205 * alphaMul)), 6);
-        int cw = uiWidth("X", true);
-        drawUiText(ctx, "X", closeX + (22 - cw + 1) / 2, by + 7,
-                withAlpha(closeHov ? 0xFFFF8A9B : pText, (int) (255 * alphaMul)), true, true);
+        drawVectorCrossIcon(ctx, closeX, by, 22, 22, 8, withAlpha(closeHov ? 0xFFFF8A9B : pText, (int) (255 * alphaMul)));
 
         if (hubMode) {
             int maxHeaderW = gearX - (rx + 24);
@@ -1585,6 +1745,110 @@ public class CardVaGuiScreen extends Screen {
         }
     }
 
+    private class CommandRowCard extends CardItem {
+        final Supplier<Boolean> masterGet, partyGet, guildGet, publicGet, dmGet;
+        final Consumer<Boolean> masterSet, partySet, guildSet, publicSet, dmSet;
+
+        CommandRowCard(String cat, String title, String desc,
+                Supplier<Boolean> masterGet, Consumer<Boolean> masterSet,
+                Supplier<Boolean> partyGet, Consumer<Boolean> partySet,
+                Supplier<Boolean> guildGet, Consumer<Boolean> guildSet,
+                Supplier<Boolean> publicGet, Consumer<Boolean> publicSet,
+                Supplier<Boolean> dmGet, Consumer<Boolean> dmSet) {
+            super(cat, title, desc);
+            this.masterGet = masterGet; this.masterSet = masterSet;
+            this.partyGet = partyGet; this.partySet = partySet;
+            this.guildGet = guildGet; this.guildSet = guildSet;
+            this.publicGet = publicGet; this.publicSet = publicSet;
+            this.dmGet = dmGet; this.dmSet = dmSet;
+        }
+
+        @Override int getHeight(int w) { return 40; }
+
+        private void drawPill(GuiGraphicsExtractor ctx, int px, int py, int pw, int ph, String lbl,
+                boolean on, boolean hovered, int onColor, float alphaMul) {
+            int bg = on ? (hovered ? lerpArgb(onColor, 0xFFFFFFFF, 0.14f) : onColor)
+                        : (hovered ? lerpArgb(pModalSurface, pAccent, 0.25f) : pModalSurface);
+            int border = on ? onColor : (hovered ? pAccentHot : pBorder);
+            drawRoundedRect(ctx, px, py, pw, ph, withAlpha(bg, (int) ((on ? 235 : 205) * alphaMul)), 5);
+            drawRoundedHollowRect(ctx, px, py, pw, ph, withAlpha(border, (int) (185 * alphaMul)), 5);
+            int ink = on ? contrastInk(onColor) : (hovered ? pText : pDisabled);
+            int tw = uiWidth(lbl, true);
+            drawUiText(ctx, lbl, px + (pw - tw) / 2, py + (ph - 8) / 2,
+                    withAlpha(ink, (int) (255 * alphaMul)), true, isLightColor(ink));
+        }
+
+        @Override
+        void render(GuiGraphicsExtractor ctx, int x, int y, int w, int mouseX, int mouseY, float alphaMul, long now, int depth) {
+            int h = getHeight(w);
+            boolean masterOn = masterGet == null || masterGet.get();
+            drawCardShell(ctx, x, y, w, h, alphaMul, depth > 0);
+
+            int ph = 20;
+            int py = y + (h - ph) / 2;
+            int dmW = 28, pubW = 32, gW = 22, pW = 22, onW = (masterGet != null ? 32 : 0);
+            int gap = 4;
+            int dmX = x + w - 10 - dmW;
+            int pubX = dmX - gap - pubW;
+            int gX = pubX - gap - gW;
+            int pX = gX - gap - pW;
+            int onX = pX - (onW > 0 ? (gap + onW) : 0);
+
+            int textMaxW = Math.max(50, (onW > 0 ? onX : pX) - (x + 14) - 8);
+            drawUiText(ctx, ellipsize(title, textMaxW, true), x + 13, y + 7,
+                    withAlpha(masterOn ? pText : pDisabled, (int) (255 * alphaMul)), true, true);
+            drawUiText(ctx, ellipsize(desc, textMaxW, false), x + 13, y + 21,
+                    withAlpha(pMuted, (int) (220 * alphaMul)), false, true);
+
+            boolean allowHov = openDropdown == null && contextMenuCard == null;
+            if (masterGet != null) {
+                boolean hOn = allowHov && isIn(mouseX, mouseY, onX, py, onW, ph);
+                drawPill(ctx, onX, py, onW, ph, masterOn ? "ON" : "OFF", masterOn, hOn, pAccent, alphaMul);
+            }
+            drawPill(ctx, pX, py, pW, ph, "P", partyGet.get(), allowHov && isIn(mouseX, mouseY, pX, py, pW, ph), 0xFF38BDF8, alphaMul);
+            drawPill(ctx, gX, py, gW, ph, "G", guildGet.get(), allowHov && isIn(mouseX, mouseY, gX, py, gW, ph), 0xFF22C55E, alphaMul);
+            drawPill(ctx, pubX, py, pubW, ph, "Pub", publicGet.get(), allowHov && isIn(mouseX, mouseY, pubX, py, pubW, ph), 0xFFF59E0B, alphaMul);
+            drawPill(ctx, dmX, py, dmW, ph, "DM", dmGet.get(), allowHov && isIn(mouseX, mouseY, dmX, py, dmW, ph), 0xFFC084FC, alphaMul);
+        }
+
+        @Override
+        boolean mouseClicked(int x, int y, int w, int mx, int my, int btn, int depth) {
+            if (btn != 0) return false;
+            int h = getHeight(w);
+            int ph = 20;
+            int py = y + (h - ph) / 2;
+            int dmW = 28, pubW = 32, gW = 22, pW = 22, onW = (masterGet != null ? 32 : 0);
+            int gap = 4;
+            int dmX = x + w - 10 - dmW;
+            int pubX = dmX - gap - pubW;
+            int gX = pubX - gap - gW;
+            int pX = gX - gap - pW;
+            int onX = pX - (onW > 0 ? (gap + onW) : 0);
+
+            if (masterGet != null && isIn(mx, my, onX, py, onW, ph)) {
+                masterSet.accept(!masterGet.get());
+                return true;
+            }
+            if (isIn(mx, my, pX, py, pW, ph)) {
+                partySet.accept(!partyGet.get());
+                return true;
+            }
+            if (isIn(mx, my, gX, py, gW, ph)) {
+                guildSet.accept(!guildGet.get());
+                return true;
+            }
+            if (isIn(mx, my, pubX, py, pubW, ph)) {
+                publicSet.accept(!publicGet.get());
+                return true;
+            }
+            if (isIn(mx, my, dmX, py, dmW, ph)) {
+                dmSet.accept(!dmGet.get());
+                return true;
+            }
+            return false;
+        }
+    }
+
     private class ToggleCard extends CardItem {
         final Supplier<Boolean> getter;
         final Consumer<Boolean> setter;
@@ -2133,9 +2397,12 @@ public class CardVaGuiScreen extends Screen {
             }
 
             // Live stats & sync line
-            String stats = String.format(Locale.ROOT, "Scale: %.2fx%s  |  Halo: %s  |  Wings: %s",
+            String shadowState = TextReplacer.isAutoShadow(d.shadowColor) ? "Auto"
+                    : (TextReplacer.isNoShadow(d.shadowColor) ? "None"
+                    : (TextReplacer.isAnimatedColor(d.shadowColor) ? "Anim" : "Custom"));
+            String stats = String.format(Locale.ROOT, "Scale: %.2fx%s  |  Shadow: %s  |  Halo: %s  |  Wings: %s",
                     Math.abs(d.sizeY), d.isFlipped() ? " (Flip)" : "",
-                    d.showHalo ? "ON" : "OFF", d.showWings ? "ON" : "OFF");
+                    shadowState, d.showHalo ? "ON" : "OFF", d.showWings ? "ON" : "OFF");
             drawUiText(ctx, ellipsize(stats, infoW, false), infoX + 2, y + 42,
                     withAlpha(pMuted, (int) (235 * alphaMul)), false, true);
 
@@ -2620,12 +2887,12 @@ public class CardVaGuiScreen extends Screen {
             boolean hovMinus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, minusX, cy, 22, 18);
             boolean hovPlus = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, plusX, cy, 22, 18);
             drawRoundedRect(ctx, minusX, cy, 22, 18, withAlpha(hovMinus ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
-            drawRoundedHollowRect(ctx, minusX, cy, 22, 18, withAlpha(pBorder, (int) (195 * alphaMul)), 4);
-            drawUiText(ctx, "-", minusX + 8, cy + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+            drawRoundedHollowRect(ctx, minusX, cy, 22, 18, withAlpha(hovMinus ? pAccentHot : pBorder, (int) (195 * alphaMul)), 4);
+            drawVectorMinusIcon(ctx, minusX, cy, 22, 18, withAlpha(pText, (int) (255 * alphaMul)));
 
             drawRoundedRect(ctx, plusX, cy, 22, 18, withAlpha(hovPlus ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
-            drawRoundedHollowRect(ctx, plusX, cy, 22, 18, withAlpha(pBorder, (int) (195 * alphaMul)), 4);
-            drawUiText(ctx, "+", plusX + 7, cy + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+            drawRoundedHollowRect(ctx, plusX, cy, 22, 18, withAlpha(hovPlus ? pAccentHot : pBorder, (int) (195 * alphaMul)), 4);
+            drawVectorPlusIcon(ctx, plusX, cy, 22, 18, withAlpha(pText, (int) (255 * alphaMul)));
             cy += 24;
 
             // Bottom buttons: TEST + ADD SOUND
@@ -2677,8 +2944,24 @@ public class CardVaGuiScreen extends Screen {
             drawUiText(ctx, openLbl, openBtnX + (openBtnW - uiWidth(openLbl, true)) / 2, rTop + 8,
                     withAlpha(contrastInk(openBg), (int) (255 * alphaMul)), true, isLightColor(contrastInk(openBg)));
 
-            drawRoundedRect(ctx, refX, rTop + 4, 18, 16, withAlpha(hovRef ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (225 * alphaMul)), 4);
-            drawUiText(ctx, "\u21BB", refX + 5, rTop + 8, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+            int refBg = hovRef ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface;
+            drawRoundedRect(ctx, refX, rTop + 4, 18, 16, withAlpha(refBg, (int) (230 * alphaMul)), 4);
+            drawRoundedHollowRect(ctx, refX, rTop + 4, 18, 16, withAlpha(hovRef ? pAccentHot : pBorder, (int) (185 * alphaMul)), 4);
+            // Crisp pixel-centered 8x8 clockwise refresh icon (font-independent, exact 5px H / 4px V margins)
+            int ix = refX + 5;
+            int iy = rTop + 8;
+            int ic = withAlpha(contrastInk(refBg), (int) (255 * alphaMul));
+            ctx.fill(ix + 2, iy, ix + 6, iy + 1, ic);         // top arc
+            ctx.fill(ix + 1, iy + 1, ix + 2, iy + 2, ic);     // top-left corner
+            ctx.fill(ix, iy + 2, ix + 1, iy + 6, ic);         // left arc
+            ctx.fill(ix + 1, iy + 6, ix + 2, iy + 7, ic);     // bottom-left corner
+            ctx.fill(ix + 2, iy + 7, ix + 6, iy + 8, ic);     // bottom arc
+            ctx.fill(ix + 6, iy + 6, ix + 7, iy + 7, ic);     // bottom-right corner
+            ctx.fill(ix + 7, iy + 4, ix + 8, iy + 6, ic);     // lower-right arc
+            // Clockwise arrow head at top-right
+            ctx.fill(ix + 6, iy + 1, ix + 8, iy + 2, ic);
+            ctx.fill(ix + 7, iy, ix + 8, iy + 3, ic);
+            ctx.fill(ix + 5, iy + 2, ix + 8, iy + 3, ic);
 
             int listTop = rTop + 24;
             int totalFiles = cachedSoundFiles.size();
@@ -2711,9 +2994,9 @@ public class CardVaGuiScreen extends Screen {
                     String pgLbl = (soundFilePage + 1) + "/" + totalPages;
                     drawUiText(ctx, pgLbl, rightX + (rightW - uiWidth(pgLbl, false)) / 2, navY + 3, withAlpha(pMuted, (int) (225 * alphaMul)), false, false);
                     drawRoundedRect(ctx, rightX + 6, navY, 20, 14, withAlpha(pBtnSurface, (int) (220 * alphaMul)), 4);
-                    drawUiText(ctx, "<", rightX + 13, navY + 3, withAlpha(pText, (int) (245 * alphaMul)), true, false);
+                    drawVectorChevronIcon(ctx, rightX + 6, navY, 20, 14, false, withAlpha(pText, (int) (245 * alphaMul)));
                     drawRoundedRect(ctx, rightX + rightW - 26, navY, 20, 14, withAlpha(pBtnSurface, (int) (220 * alphaMul)), 4);
-                    drawUiText(ctx, ">", rightX + rightW - 19, navY + 3, withAlpha(pText, (int) (245 * alphaMul)), true, false);
+                    drawVectorChevronIcon(ctx, rightX + rightW - 26, navY, 20, 14, true, withAlpha(pText, (int) (245 * alphaMul)));
                 }
             }
         }
@@ -2930,16 +3213,20 @@ public class CardVaGuiScreen extends Screen {
                 boolean hovDel = openDropdown == null && contextMenuCard == null && isIn(mouseX, mouseY, delX, btnY, 20, 18);
 
                 drawRoundedRect(ctx, playX, btnY, 20, 18, withAlpha(hovPlay ? lerpArgb(pBtnSurface, pAccent, 0.35f) : pBtnSurface, (int) (235 * alphaMul)), 4);
-                drawUiText(ctx, "\u25B6", playX + 7, btnY + 5, withAlpha(pAccentHot, (int) (255 * alphaMul)), true, false);
+                drawRoundedHollowRect(ctx, playX, btnY, 20, 18, withAlpha(hovPlay ? pAccentHot : pBorder, (int) (175 * alphaMul)), 4);
+                drawVectorPlayIcon(ctx, playX, btnY, 20, 18, withAlpha(pAccentHot, (int) (255 * alphaMul)));
 
                 drawRoundedRect(ctx, minusX, btnY, 18, 18, withAlpha(hovMinus ? lerpArgb(pBtnSurface, pAccent, 0.30f) : pBtnSurface, (int) (235 * alphaMul)), 4);
-                drawUiText(ctx, "-", minusX + 6, btnY + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+                drawRoundedHollowRect(ctx, minusX, btnY, 18, 18, withAlpha(hovMinus ? pAccentHot : pBorder, (int) (175 * alphaMul)), 4);
+                drawVectorMinusIcon(ctx, minusX, btnY, 18, 18, withAlpha(pText, (int) (255 * alphaMul)));
 
                 drawRoundedRect(ctx, plusX, btnY, 18, 18, withAlpha(hovPlus ? lerpArgb(pBtnSurface, pAccent, 0.30f) : pBtnSurface, (int) (235 * alphaMul)), 4);
-                drawUiText(ctx, "+", plusX + 5, btnY + 5, withAlpha(pText, (int) (255 * alphaMul)), true, false);
+                drawRoundedHollowRect(ctx, plusX, btnY, 18, 18, withAlpha(hovPlus ? pAccentHot : pBorder, (int) (175 * alphaMul)), 4);
+                drawVectorPlusIcon(ctx, plusX, btnY, 18, 18, withAlpha(pText, (int) (255 * alphaMul)));
 
                 drawRoundedRect(ctx, delX, btnY, 20, 18, withAlpha(hovDel ? 0xFFDC2626 : 0xFF7F1D1D, (int) (235 * alphaMul)), 4);
-                drawUiText(ctx, "\u2716", delX + 6, btnY + 5, withAlpha(0xFFFFFFFF, (int) (255 * alphaMul)), true, false);
+                drawRoundedHollowRect(ctx, delX, btnY, 20, 18, withAlpha(hovDel ? 0xFFFCA5A5 : 0xFFB91C1C, (int) (185 * alphaMul)), 4);
+                drawVectorCrossIcon(ctx, delX, btnY, 20, 18, 6, withAlpha(0xFFFFFFFF, (int) (255 * alphaMul)));
 
                 // Left content: Mode pill + pattern on line 1; file + volume on line 2
                 int availW = Math.max(60, playX - rx - 14);
@@ -2997,6 +3284,61 @@ public class CardVaGuiScreen extends Screen {
                 ry += ROW_H + 5;
             }
             return false;
+        }
+    }
+
+    private static void drawVectorPlayIcon(GuiGraphicsExtractor ctx, int bx, int by, int bw, int bh, int col) {
+        int ix = bx + (bw - 6) / 2;
+        int iy = by + (bh - 8) / 2;
+        ctx.fill(ix, iy, ix + 2, iy + 1, col);
+        ctx.fill(ix, iy + 1, ix + 3, iy + 2, col);
+        ctx.fill(ix, iy + 2, ix + 5, iy + 3, col);
+        ctx.fill(ix, iy + 3, ix + 6, iy + 5, col);
+        ctx.fill(ix, iy + 5, ix + 5, iy + 6, col);
+        ctx.fill(ix, iy + 6, ix + 3, iy + 7, col);
+        ctx.fill(ix, iy + 7, ix + 2, iy + 8, col);
+    }
+
+    private static void drawVectorMinusIcon(GuiGraphicsExtractor ctx, int bx, int by, int bw, int bh, int col) {
+        int ix = bx + (bw - 6) / 2;
+        int iy = by + (bh - 2) / 2;
+        ctx.fill(ix, iy, ix + 6, iy + 2, col);
+    }
+
+    private static void drawVectorPlusIcon(GuiGraphicsExtractor ctx, int bx, int by, int bw, int bh, int col) {
+        int hx = bx + (bw - 6) / 2;
+        int hy = by + (bh - 2) / 2;
+        int vx = bx + (bw - 2) / 2;
+        int vy = by + (bh - 6) / 2;
+        ctx.fill(hx, hy, hx + 6, hy + 2, col);
+        ctx.fill(vx, vy, vx + 2, vy + 6, col);
+    }
+
+    private static void drawVectorCrossIcon(GuiGraphicsExtractor ctx, int bx, int by, int bw, int bh, int size, int col) {
+        int s = Math.max(4, (size / 2) * 2); // Always even (6 or 8) for exact integer centering in even buttons
+        int ix = bx + (bw - s) / 2;
+        int iy = by + (bh - s) / 2;
+        for (int i = 0; i <= s - 2; i++) {
+            ctx.fill(ix + i, iy + i, ix + i + 2, iy + i + 2, col);
+            ctx.fill(ix + s - 2 - i, iy + i, ix + s - i, iy + i + 2, col);
+        }
+    }
+
+    private static void drawVectorChevronIcon(GuiGraphicsExtractor ctx, int bx, int by, int bw, int bh, boolean right, int col) {
+        int ix = bx + (bw - 4) / 2;
+        int iy = by + (bh - 6) / 2;
+        if (right) {
+            ctx.fill(ix, iy, ix + 2, iy + 1, col);
+            ctx.fill(ix + 1, iy + 1, ix + 3, iy + 2, col);
+            ctx.fill(ix + 2, iy + 2, ix + 4, iy + 4, col);
+            ctx.fill(ix + 1, iy + 4, ix + 3, iy + 5, col);
+            ctx.fill(ix, iy + 5, ix + 2, iy + 6, col);
+        } else {
+            ctx.fill(ix + 2, iy, ix + 4, iy + 1, col);
+            ctx.fill(ix + 1, iy + 1, ix + 3, iy + 2, col);
+            ctx.fill(ix, iy + 2, ix + 2, iy + 4, col);
+            ctx.fill(ix + 1, iy + 4, ix + 3, iy + 5, col);
+            ctx.fill(ix + 2, iy + 5, ix + 4, iy + 6, col);
         }
     }
 
